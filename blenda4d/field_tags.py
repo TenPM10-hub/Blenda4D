@@ -36,6 +36,10 @@ SPECS = {
 }
 MESH_KEYS = ("VERTEX_MAP", "VERTEX_COLOR", "POINT_SEL", "EDGE_SEL", "POLY_SEL", "NORMAL")
 DOMAIN = {"POINT_SEL": "POINT", "EDGE_SEL": "EDGE", "POLY_SEL": "FACE"}
+# Point / Edge / Polygon Selection: an object can carry several of each (C4D). Each one shows in the Object Manager under
+# its own key, "KIND|uid", made as the tags appear (keys()); the plain key is only the Tags menu's entry that adds one.
+MULTI = tuple(DOMAIN)
+MULTI_GROUP = "Selection"      # not one of om_menu.MENUS: an instance's key is never offered in a Tags menu
 TRANSFER = [("OFF", "Off", "The tag keeps the values you set or paint"), ("FIELDS", "Fields", "The fields in the Fields list set the values")]
 TARGETS = [("location.x", "Position X", ""), ("location.y", "Position Z", ""), ("location.z", "Position Y", ""),
            ("rotation_euler.x", "Rotation X", ""), ("rotation_euler.y", "Rotation Z", ""), ("rotation_euler.z", "Rotation Y", ""),
@@ -43,13 +47,74 @@ TARGETS = [("location.x", "Position X", ""), ("location.y", "Position Z", ""), (
            ("CUSTOM", "Other Setting...", "Any setting of this object, by its Blender path (for example data.energy)")]
 
 
+def kind_of(key):
+    """POLY_SEL|12345 -> POLY_SEL (one of several selection tags); a plain key stays as it is."""
+    return key.partition("|")[0]
+
+
+def key_of(t):
+    """The Object Manager's key for this tag: its own for a selection tag, else its kind."""
+    return f"{t.kind}|{t.uid}" if t.kind in MULTI else t.kind
+
+
 def entries(ob, key=None):
     return [(i, t) for i, t in enumerate(getattr(ob, "b4d_ftags", [])) if key is None or t.kind == key]
 
 
 def entry(ob, key):
+    kind, _sep, uid = key.partition("|")
+    if uid:
+        return next(((i, t) for i, t in entries(ob, kind) if str(t.uid) == uid), (None, None))
     e = entries(ob, key)
     return e[0] if e else (None, None)
+
+
+def _new_uid(ob):
+    import random
+    taken = {t.uid for t in getattr(ob, "b4d_ftags", ())}
+    while True:
+        u = random.randint(1, 2 ** 30)
+        if u not in taken:
+            return u
+
+
+def _unique_name(ob, base):
+    """Polygon Selection, Polygon Selection.1, ... (Blenda names copies this way), never one the mesh already has."""
+    used = {t.name for t in getattr(ob, "b4d_ftags", ())} | set(getattr(getattr(ob, "data", None), "attributes", {}).keys())
+    if base not in used:
+        return base
+    n = 1
+    while f"{base}.{n}" in used:
+        n += 1
+    return f"{base}.{n}"
+
+
+def keys(ob=None):
+    """Make sure every selection tag (of this object, or of every object) has its Object Manager key."""
+    from . import om_menu, tag_pages
+    for o in ([ob] if ob is not None else bpy.data.objects):
+        for _i, t in entries(o):
+            if t.kind not in MULTI:
+                continue
+            if not t.uid:
+                t.uid = _new_uid(o)
+            k = key_of(t)
+            if k not in om_menu.HOOKS:
+                sp = SPECS[t.kind]
+                om_menu.TAGS[k] = (MULTI_GROUP, sp[1], sp[2], sp[3])
+                om_menu.HOOKS[k] = (has, add, remove)
+                tag_pages.EXTRA_PAGES[k] = (lambda k: lambda col, o: page(col, o, k))(k)
+
+
+def new_selection(ob, kind, name=None):
+    """A new Point / Edge / Polygon Selection tag on the object: (tag, its key)."""
+    t = ob.b4d_ftags.add()
+    t.kind = kind
+    t.uid = _new_uid(ob)
+    t.name = _unique_name(ob, name or SPECS[kind][1])
+    t["_was"] = t.name
+    keys(ob)
+    return t, key_of(t)
 
 
 def using(t):
@@ -66,10 +131,19 @@ def _fits(ob, key):
 
 
 def has(ob, key):
+    if key in MULTI:                                    # the menu's entry; each tag shows under its own key
+        return False
     return entry(ob, key)[1] is not None
 
 
 def add(context, ob, key):
+    key = kind_of(key)
+    if key in MULTI:
+        if not _fits(ob, key):
+            return False
+        new_selection(ob, key)
+        _touch(ob)
+        return True
     if not _fits(ob, key) or has(ob, key):
         return False
     t = ob.b4d_ftags.add()
@@ -93,6 +167,8 @@ def remove(context, ob, key):
         ob.vertex_groups.remove(ob.vertex_groups[t.name])
     if key == "VERTEX_COLOR" and ob.type == "MESH" and ob.data.color_attributes.get(t.name) is not None:
         ob.data.color_attributes.remove(ob.data.color_attributes[t.name])
+    if t.kind in MULTI and ob.type == "MESH":           # the selection it kept goes with it
+        _drop_attr(ob, t.name, DOMAIN[t.kind])
     if context.mode in ("PAINT_WEIGHT", "PAINT_VERTEX") and context.view_layer.objects.active == ob:
         from . import tag_paint
         tag_paint._mode_set(context, "OBJECT")            # nothing left to paint into
@@ -304,6 +380,7 @@ def page(col, ob, key):
     i, t = entry(ob, key)
     if t is None:
         return
+    okey, key = key, t.kind                              # okey: this tag's own key (one of several selection tags)
     c = col.column()
     if key not in ("FIELD_DRIVER",):
         if key not in ("MG_WEIGHT", "MG_SEL"):
@@ -314,6 +391,11 @@ def page(col, ob, key):
             c.prop(t, "use_fields", text="Use Fields")
     if key == "VERTEX_COLOR" and using(t):             # the colour the fields give; painting has its own
         c.prop(t, "color", text="Color")
+    if key in DOMAIN and not using(t):          # what Store Selection kept: back onto the mesh (C4D)
+        r = c.row(align=True)
+        for label, on in (("Select Elements", True), ("Deselect Elements", False)):
+            o = r.operator("blenda4d.ftag_select", text=label)
+            o.name, o.key, o.on = ob.name, okey, on
     if key in DOMAIN or key == "MG_SEL":
         c.prop(t, "threshold", text="Threshold")
     if key == "FIELD_DRIVER":
@@ -383,7 +465,7 @@ def drop(context, objs, event):
     if not s.startswith("OTAG:"):
         return False
     name, _sep, key = s[5:].rpartition(":")
-    if key not in SPECS:
+    if kind_of(key) not in SPECS:
         return False
     over = next((a for a in context.window.screen.areas if roles.role(a) == "ATTRIBUTES"
                  and a.x <= event.mouse_x < a.x + a.width and a.y <= event.mouse_y < a.y + a.height), None)
@@ -398,13 +480,163 @@ def drop(context, objs, event):
         if fx.is_field(o) and all(f.obj != o for f in t.fields):
             it = t.fields.add(); it.obj = o; took = True
     if took:
-        if SPECS[key][4]:
+        if SPECS[t.kind][4]:
             t.transfer = "FIELDS"
         else:
             t.use_fields = True
         _touch(ob)
         over.tag_redraw()
     return took
+
+
+# --- Store Selection (Edit Mode) and a selection tag's Select / Deselect Elements -------------------------------------
+SEL_OF_MODE = (("POLY_SEL", 2), ("EDGE_SEL", 1), ("POINT_SEL", 0))    # the mode shown: polygons, edges or points
+
+
+def _bm_seq(bm, domain):
+    return {"POINT": bm.verts, "EDGE": bm.edges, "FACE": bm.faces}[domain]
+
+
+def _me_seq(me, domain):
+    return {"POINT": me.vertices, "EDGE": me.edges, "FACE": me.polygons}[domain]
+
+
+def _drop_attr(ob, name, domain):
+    me = ob.data
+    if ob.mode == "EDIT":
+        import bmesh
+        bm = bmesh.from_edit_mesh(me)
+        lay = _bm_seq(bm, domain).layers.bool.get(name)
+        if lay is not None:
+            _bm_seq(bm, domain).layers.bool.remove(lay)
+            bmesh.update_edit_mesh(me)
+        return
+    a = me.attributes.get(name)
+    if a is not None and a.domain == domain and a.data_type == "BOOLEAN":
+        me.attributes.remove(a)
+
+
+def store(ob, t):
+    """The object's selected points, edges or polygons (Edit Mode) kept in the tag: a true/false attribute named after
+    it, the one a Polygon Selection field (a material tag, MoExtrude, an emitter) reads. Returns how many it kept."""
+    import bmesh
+    domain = DOMAIN[t.kind]
+    me = ob.data
+    bm = bmesh.from_edit_mesh(me)
+    seq = _bm_seq(bm, domain)
+    clash = me.attributes.get(t.name)
+    if clash is not None and (clash.domain != domain or clash.data_type != "BOOLEAN"):
+        for s in (bm.verts, bm.edges, bm.faces):        # the name is taken by something else: that goes
+            for layers in (s.layers.float, s.layers.int, s.layers.bool, s.layers.float_vector, s.layers.float_color,
+                           s.layers.color, s.layers.string):
+                lay = layers.get(t.name)
+                if lay is not None:
+                    layers.remove(lay)
+        seq = _bm_seq(bm, domain)
+    lay = seq.layers.bool.get(t.name) or seq.layers.bool.new(t.name)
+    n = 0
+    for e in seq:
+        e[lay] = e.select
+        n += e.select
+    bmesh.update_edit_mesh(me, loop_triangles=False, destructive=False)
+    t.transfer = "OFF"                                   # it keeps what was stored
+    return n
+
+
+class BLENDA4D_OT_store_selection(bpy.types.Operator):
+    """Keep the selected points, edges or polygons in a selection tag on the object (Point, Edge or Polygon Selection,
+    after the mode). With one of the object's selection tags of that kind shown in the Attribute Manager, it goes into
+    that tag; otherwise into a new one"""
+    bl_idname = "blenda4d.store_selection"
+    bl_label = "Store Selection"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.mode == "EDIT_MESH"
+
+    def execute(self, context):
+        mode = context.tool_settings.mesh_select_mode
+        kind = next(k for k, i in SEL_OF_MODE if mode[i] or i == 0)
+        shown = getattr(context.window_manager, "b4d_am_subject", "")
+        name, _sep, skey = shown[5:].rpartition(":") if shown.startswith("OTAG:") else ("", "", "")
+        stored, last = 0, None
+        for ob in context.objects_in_mode_unique_data or [context.edit_object]:
+            if ob is None or ob.type != "MESH" or ob.get("b4d_type") is not None:
+                continue
+            _i, t = entry(ob, skey) if name == ob.name and kind_of(skey) == kind else (None, None)
+            if t is None:
+                t, _k = new_selection(ob, kind)
+            n = store(ob, t)
+            stored += 1
+            last = (ob, t)
+            _touch(ob)
+        if last is None:
+            self.report({"INFO"}, "Nothing to store: edit a polygon object first")
+            return {"CANCELLED"}
+        from . import managers
+        managers.tags_changed()
+        ob, t = last
+        context.window_manager.b4d_am_subject = f"OTAG:{ob.name}:{key_of(t)}"   # its page shows, as after a click
+        for a in context.screen.areas if context.screen else ():
+            a.tag_redraw()
+        self.report({"INFO"}, f"Stored in {t.name}" + (f" on {stored} objects" if stored > 1 else ""))
+        return {"FINISHED"}
+
+
+class BLENDA4D_OT_ftag_select(bpy.types.Operator):
+    """Select (or deselect) the points, edges or polygons this tag keeps"""
+    bl_idname = "blenda4d.ftag_select"
+    bl_label = "Select Elements"
+    bl_options = {"REGISTER", "UNDO"}
+    name: bpy.props.StringProperty()
+    key: bpy.props.StringProperty()
+    on: bpy.props.BoolProperty(default=True)
+
+    @classmethod
+    def description(cls, context, props):
+        return "Select the points, edges or polygons this tag keeps" if props.on else "Deselect the points, edges or polygons this tag keeps"
+
+    def execute(self, context):
+        ob = bpy.data.objects.get(self.name)
+        _i, t = entry(ob, self.key) if ob is not None else (None, None)
+        if t is None or ob.type != "MESH":
+            return {"CANCELLED"}
+        domain = DOMAIN[t.kind]
+        if ob.mode == "EDIT":
+            import bmesh
+            bm = bmesh.from_edit_mesh(ob.data)
+            seq = _bm_seq(bm, domain)
+            lay = seq.layers.bool.get(t.name)
+            if lay is None:
+                self.report({"INFO"}, f"{t.name} keeps nothing yet: select in Edit Mode, then Store Selection")
+                return {"CANCELLED"}
+            for e in seq:
+                if e[lay]:
+                    e.select_set(self.on)
+            bm.select_flush_mode()
+            bmesh.update_edit_mesh(ob.data, loop_triangles=False, destructive=False)
+        else:
+            a = ob.data.attributes.get(t.name)
+            if a is None or a.domain != domain:
+                self.report({"INFO"}, f"{t.name} keeps nothing yet: select in Edit Mode, then Store Selection")
+                return {"CANCELLED"}
+            for e, d in zip(_me_seq(ob.data, domain), a.data):
+                if d.value:
+                    e.select = self.on
+            ob.data.update()
+        for ar in context.screen.areas if context.screen else ():
+            ar.tag_redraw()
+        return {"FINISHED"}
+
+
+@bpy.app.handlers.persistent
+def _load_keys(_file=None):
+    """A file just opened (or an undo step): its selection tags get their Object Manager keys."""
+    try:
+        keys()
+    except Exception as ex:
+        print("Blenda 4D:", __name__, ex)
 
 
 # --- registration ----------------------------------------------------------------------------------------------------
@@ -425,6 +657,10 @@ def _renamed(self, context):
             at = ob.data.color_attributes.get(old)
             if at is not None and ob.data.attributes.get(self.name) is None:
                 at.name = self.name
+        elif self.kind in MULTI:
+            at = ob.data.attributes.get(old)
+            if at is not None and ob.data.attributes.get(self.name) is None and ob.mode != "EDIT":
+                at.name = self.name
     self["_was"] = self.name
     _changed(self, context)
 
@@ -444,6 +680,7 @@ class B4DTagField(bpy.types.PropertyGroup):
 
 class B4DFieldTag(bpy.types.PropertyGroup):
     kind: bpy.props.StringProperty()
+    uid: bpy.props.IntProperty()                 # a selection tag's own key (several on one object)
     name: bpy.props.StringProperty(name="Name", default="Tag", update=_renamed, description="The name materials and other tools find it by")
     transfer: bpy.props.EnumProperty(name="Transfer", items=TRANSFER, default="OFF", update=_changed)
     use_fields: bpy.props.BoolProperty(name="Use Fields", default=False, update=_changed, description="The fields in the list set the values")
@@ -457,7 +694,7 @@ class B4DFieldTag(bpy.types.PropertyGroup):
     maximum: bpy.props.FloatProperty(name="Maximum", default=1.0, update=_live, description="The setting where the fields give full strength")
 
 
-classes = (B4DTagField, B4DFieldTag, BLENDA4D_OT_ftag_field_remove)
+classes = (B4DTagField, B4DFieldTag, BLENDA4D_OT_ftag_field_remove, BLENDA4D_OT_store_selection, BLENDA4D_OT_ftag_select)
 
 
 def register():
@@ -477,17 +714,24 @@ def register():
     for h in (bpy.app.handlers.frame_change_post, bpy.app.handlers.load_post):
         if _sync not in h:
             h.append(_sync)
+    for h in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if _load_keys not in h:
+            h.append(_load_keys)
+    bpy.app.timers.register(_load_keys, first_interval=0.0)   # the add-on turned on with a file already open
 
 
 def unregister():
     from . import managers, om_menu, tag_pages
+    for h in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
+        if _load_keys in h:
+            h.remove(_load_keys)
     for h in (bpy.app.handlers.depsgraph_update_post, bpy.app.handlers.frame_change_post, bpy.app.handlers.load_post):
         for fn in (_sync, _on_update):
             if fn in h:
                 h.remove(fn)
     if drop in managers.OM_DROP:
         managers.OM_DROP.remove(drop)
-    for key in SPECS:
+    for key in [k for k in om_menu.TAGS if kind_of(k) in MULTI and "|" in k] + list(SPECS):
         om_menu.TAGS.pop(key, None)
         om_menu.HOOKS.pop(key, None)
         tag_pages.EXTRA_PAGES.pop(key, None)

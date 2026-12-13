@@ -55,7 +55,9 @@ MESH_TAIL = [SEP, C("Select All", "mesh.select_all", "SELECT_SET", action="SELEC
              C("Deselect All", "mesh.select_all", "SELECT_SUBTRACT", action="DESELECT"),
              C("Invert Selection", "mesh.select_all", "SELECT_DIFFERENCE", action="INVERT"),
              C("Select Connected", "mesh.select_linked", "LINKED"), C("Grow Selection", "mesh.select_more", "ADD"),
-             C("Shrink Selection", "mesh.select_less", "REMOVE"), SEP, C("Hide Selected", "mesh.hide", "HIDE_ON", unselected=False),
+             C("Shrink Selection", "mesh.select_less", "REMOVE"),
+             C("Store Selection", "blenda4d.store_selection", "BOOKMARKS"),     # into a Point / Edge / Polygon Selection tag
+             SEP, C("Hide Selected", "mesh.hide", "HIDE_ON", unselected=False),
              C("Unhide All", "mesh.reveal", "HIDE_OFF")]
 SPLINE = [C("Create Point", "curve.vertex_add", "ADD"), C("Subdivide", "curve.subdivide", "MOD_SUBSURF"),
           C("Delete Points", "curve.delete", "TRASH", type="VERT"), SEP,

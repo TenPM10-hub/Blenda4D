@@ -1084,6 +1084,7 @@ class BLENDA4D_MT_mm_new(bpy.types.Menu):
     def draw(self, context):
         lay = self.layout
         lay.operator("blenda4d.new_material", text="Blender Material (EEVEE and Cycles)", icon="MATERIAL")
+        lay.operator("blenda4d.matcap_pick", text="Matcap...", icon="SHADING_SOLID").target = ""    # matcap.py
         if renderman_loaded():
             lay.operator("blenda4d.mm_new_renderman", text="RenderMan Material", icon="MATERIAL")
         from . import octane_live

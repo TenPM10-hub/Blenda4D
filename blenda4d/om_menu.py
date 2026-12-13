@@ -136,6 +136,9 @@ def remove(context, ob, key):
     try:
         return _remove(context, ob, key)
     finally:
+        from . import custom_icons
+        if isinstance(key, str) and not has(ob, key):
+            custom_icons.drop_tag(ob, key)            # its icon goes with it
         from . import managers
         managers.tags_changed()
 

@@ -231,10 +231,10 @@ def create(context, k):
                 owner.pop("b4d_dyn_sig", None)
             elif owner is not None:
                 from . import field_tags
-                _i, t = field_tags.entry(owner, key) if key in field_tags.SPECS else (None, None)
+                _i, t = field_tags.entry(owner, key) if field_tags.kind_of(key) in field_tags.SPECS else (None, None)
                 if t is not None:
                     it = t.fields.add(); it.obj = ob
-                    if field_tags.SPECS[key][4]:
+                    if field_tags.SPECS[t.kind][4]:
                         t.transfer = "FIELDS"
                     else:
                         t.use_fields = True

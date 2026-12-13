@@ -301,9 +301,18 @@ def draw_material(layout, context, mat, head=True):
     if not mat.use_nodes:
         col.operator("blenda4d.mat_use_nodes", text="Use Nodes", icon="NODETREE").name = mat.name
         return True
-    top.prop(mat, "b4d_shader", text="Shader")
-    node = _principled(mat)
-    if node is not None:
+    from . import matcap
+    mc = matcap.nodes(mat) is not None
+    if mc:                                                    # a Matcap material: its own short page (matcap.py)
+        body = _section(layout, "MATCAP", "Matcap", closed=False)
+        if body is not None:
+            matcap.draw_page(body, mat)
+    else:
+        top.prop(mat, "b4d_shader", text="Shader")
+    node = None if mc else _principled(mat)
+    if mc:
+        pass
+    elif node is not None:
         for key, title, sw, sockets in CHANNELS:
             if not any(node.inputs.get(s) for s, _l in sockets):
                 continue

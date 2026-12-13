@@ -38,7 +38,10 @@ def type_icon(ob):
 def type_icon_kw(ob):
     """Layout keywords for an object's row icon: its type icon tinted by the create-column group (icons.py), or
     Blender's plain icon."""
-    from . import icon_map, icons, style
+    from . import custom_icons, icon_map, icons, style
+    iv = custom_icons.object_icon(ob)                                          # the icon you gave it (Basic page)
+    if iv:
+        return {"icon_value": iv}
     iv = style.pic(icon_map.for_object(ob)) if style.is_modern() else None     # Modern's picture for this object
     return {"icon_value": iv} if iv else icons.object_icon(ob, type_icon(ob))
 
@@ -50,7 +53,8 @@ OM_MENUS = [menus.simple_menu("File", [I("Merge Objects...", "wm.append", "APPEN
                                         I("Paste", "blenda4d.paste"), I("Delete", "blenda4d.delete"), menus.SEP,
                                         I("Select All", "object.select_all", action="SELECT"), I("Deselect All", "object.select_all", action="DESELECT")], "om"),
             menus.simple_menu("View", [I("Expand All", "blenda4d.om_expand", open=True), I("Collapse All", "blenda4d.om_expand", open=False),
-                                       menus.SEP, menus.pref_toggle("Show Collections", "om_collections")], "om"),
+                                       menus.SEP, menus.pref_toggle("Show Collections", "om_collections"),
+                                       menus.pref_toggle("Show Custom Icons", "om_custom_icons")], "om"),
             menus.simple_menu("Object", [I("Group Objects", "blenda4d.group", "OUTLINER_OB_EMPTY"),
                                           I("Ungroup Objects", "blenda4d.ungroup", "X"),
                                           I("Delete Without Children", "blenda4d.delete_without_children", "TRASH"),
@@ -136,6 +140,9 @@ class BLENDA4D_OT_om_select(bpy.types.Operator):
                     toggle_tag(context, hit[0], hit[1])
                     return {"FINISHED"}
                 return bpy.ops.blenda4d.mat_tag_pick(name=hit[0].name, slot=hit[1])
+            okey = other_tag_at(context, context.region, rows, i, x) if 0 <= i < len(rows) and hit is None else None
+            if okey is not None:                          # any other tag: show it (tag_pages.om_tag_pick)
+                return bpy.ops.blenda4d.om_tag_pick(name=rows[i][0].name, key=okey)
             if 0 <= i < len(rows):
                 sx, u = status_x(context, context.region, rows), _unit(context.region)
                 ob = rows[i][0]
@@ -613,6 +620,14 @@ def tag_at(context, region, rows, i, x):
     return None
 
 
+def other_tag_at(context, region, rows, i, x):
+    """The key of the tag (not a material tag) at region x on row i, or None."""
+    ob = rows[i][0]
+    k = int((x - status_x(context, region, rows)) // _unit(region)) - 2 - (ob.type == "CAMERA")
+    tags = _tags(ob)
+    return tags[k][2] if 0 <= k < len(tags) and isinstance(tags[k][2], str) else None
+
+
 def move_tag(context, src, slot, dst, copy=False):
     """A material tag from one object to another (copy: the source keeps it), with its settings (C4D)."""
     from . import material_tag
@@ -748,7 +763,7 @@ class BLENDA4D_OT_om_drag(bpy.types.Operator):
 
     def _gap(self, context, event):
         """Dragging a material tag along its own row: TAGGAP:name:gap, the place between the tags it will go (C4D)."""
-        if not self.tag or self.copy or event.ctrl or event.oskey:
+        if not self.tag or not isinstance(self.tag[1], int) or self.copy or event.ctrl or event.oskey:
             return ""
         i = row_at(context, self.region, event.mouse_y)
         if not 0 <= i < len(self.rows) or self.rows[i][0].name != self.tag[0]:
@@ -772,9 +787,16 @@ class BLENDA4D_OT_om_drag(bpy.types.Operator):
                 or dxx - 3 <= x < sxx + 2 * _unit(self.region)):     # empty space: a box; the dots and checks: paint
             return {"PASS_THROUGH"}                       # empty space right of the name: om_box draws a box
         hit = tag_at(context, self.region, self.rows, i, x)
+        other = None                                      # any other tag under the press: it is dragged too (tag_move.py)
         if hit is None and x >= sxx + 2 * _unit(self.region):
+            okey = other_tag_at(context, self.region, self.rows, i, x)
+            if okey is not None:
+                ob = self.rows[i][0]
+                other = (ob.name, okey)
+                context.window_manager.b4d_am_subject = f"OTAG:{ob.name}:{okey}"   # its page shows from the press
+        if hit is None and other is None and x >= sxx + 2 * _unit(self.region):
             return {"PASS_THROUGH"}                       # empty space in the tag column: om_box draws a box of tags
-        self.tag = (hit[0].name, hit[1]) if hit else None          # a material tag swatch: the tag is dragged
+        self.tag = (hit[0].name, hit[1]) if hit else other         # a tag: the tag is dragged
         if hit:                                           # and it is the selected tag from the press on (C4D)
             from . import material_tag
             context.window_manager.b4d_am_subject = f"{material_tag.SUBJECT}:{hit[0].name}:{hit[1]}"
@@ -872,9 +894,13 @@ class BLENDA4D_OT_om_drag(bpy.types.Operator):
                 src = bpy.data.objects.get(self.tag[0])
                 if dst is None or src is None or (dst == src and not (self.copy or event.ctrl or event.oskey)):
                     return {"CANCELLED"}
-                move_tag(context, src, self.tag[1], dst, copy=self.copy or event.ctrl or event.oskey)
-                from . import material_tag
-                context.window_manager.b4d_am_subject = f"{material_tag.SUBJECT}:{dst.name}:{len(dst.material_slots) - 1}"
+                from . import material_tag, tag_move
+                new = tag_move.move(context, src, self.tag[1], dst, copy=self.copy or event.ctrl or event.oskey)
+                if new is None:
+                    self.report({"INFO"}, f"{dst.name} cannot take that tag, or already has one like it")
+                    return {"CANCELLED"}
+                context.window_manager.b4d_am_subject = (f"{material_tag.SUBJECT}:{dst.name}:{new}" if isinstance(new, int)
+                                                         else f"OTAG:{dst.name}:{new}")
                 for o in context.view_layer.objects:
                     if o is not None:
                         o.select_set(o == dst)
@@ -948,7 +974,7 @@ class BLENDA4D_OT_om_box(bpy.types.Operator):
         self.tags_mode = x >= status_x(context, region, rows) + 2 * u            # from the tag column: a box of tags
         if i < len(rows):
             if self.tags_mode:
-                if tag_at(context, region, rows, i, x) is not None:
+                if tag_at(context, region, rows, i, x) is not None or other_tag_at(context, region, rows, i, x):
                     return {"PASS_THROUGH"}                # on a tag: om_drag moves it
             elif x < _name_end(context, region, i, rows) + 0.4 * u or x > divider_x(context, region, rows) - 3:
                 return {"PASS_THROUGH"}                    # on a name or the status columns: om_drag moves it
@@ -1517,7 +1543,10 @@ class BLENDA4D_PT_objects(roles.RolePanel, bpy.types.Panel):
                                           icon="VIEW_CAMERA" if on else "VIEW_CAMERA_UNSELECTED")).name = ob.name
         fits = max(0, cells - layer_cells(bpy.context) - 2 - (ob.type == "CAMERA"))
         tags = _tags(ob)[:fits]
+        from . import custom_icons
         for icon, mat, slot in tags:
+            if mat is None and isinstance(slot, str):
+                icon = custom_icons.tag_icon(ob, slot, icon) or icon     # the icon you gave the tag
             if mat is not None and OM_TAG_BUTTON:
                 OM_TAG_BUTTON[0](right, ob, slot, mat)
             elif mat is not None:
@@ -1644,6 +1673,9 @@ def _vec(col, data, prop, label, axes="XYZ"):
 
 
 def page_basic(col, ob):
+    from . import custom_icons
+    custom_icons.draw_rows(col, ob)                   # Icon File / ID, Icon Color, presets (custom_icons.py)
+    col.separator()
     col.prop(ob, "name", text="Name")
     col.prop(ob, "b4d_vis_editor", text="Visible in Editor")
     col.prop(ob, "b4d_vis_render", text="Visible in Renderer")
@@ -2650,6 +2682,19 @@ def _draw_rows_now():
             continue
         i = [o for o, _d in rows].index(ob)
         k = next((n for n, t in enumerate(_tags(ob)) if t[1] is not None and t[2] == slot), None)
+        if k is not None:
+            u = _unit(region)
+            x0 = tag_cell(context, region, rows, ob, k)[0]
+            b, t = _row_y(region, i)
+            gpu.state.blend_set("ALPHA")
+            shader.uniform_float("color", (1.0, 0.77, 0.18, 1.0))
+            batch_for_shader(shader, "LINE_LOOP", {"pos": [(x0, b + 1), (x0 + u - 1, b + 1), (x0 + u - 1, t - 1), (x0, t - 1)]}).draw(shader)
+            gpu.state.blend_set("NONE")
+    po = _picked_object_tag(context)                               # the shown tag of another kind: framed the same
+    if po is not None and po[0] in [o for o, _d in rows]:
+        ob, key = po
+        i = [o for o, _d in rows].index(ob)
+        k = next((n for n, t in enumerate(_tags(ob)) if t[1] is None and t[2] == key), None)
         if k is not None:
             u = _unit(region)
             x0 = tag_cell(context, region, rows, ob, k)[0]

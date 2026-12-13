@@ -211,8 +211,15 @@ def draw_subject(layout, context, ob):
         return False
     t = om_menu.TAGS[key]
     from . import icons as _icons
+    from . import custom_icons
     own = _icons.icon(key.lower(), "om") or om_menu.tag_icon(key)
+    own = custom_icons.tag_icon(tob, key, own) or own
     layout.label(text=f"{t[1]} Tag [{tob.name}]", **({"icon_value": own} if isinstance(own, int) else {"icon": own}))
+    layout.label(text="Basic Properties")
+    bc = layout.column()
+    bc.use_property_split = True
+    bc.use_property_decorate = False
+    custom_icons.draw_rows(bc, tob, key)              # the tag's own icon and colour (custom_icons.py)
     layout.label(text="Tag Properties")
     col = layout.column()
     col.use_property_split = True
@@ -236,10 +243,11 @@ def picked(context, ob, key):
 
 
 def om_tag_button(layout, ob, key, icon):
-    on = picked(bpy.context, ob, key)
+    """A tag after an object's row: its picture only. The Object Manager's own click and drag handle it, as they do a
+    material tag (a click shows the tag, a drag moves it to another object, Cmd/Ctrl-drag copies it): a button here
+    would take the mouse press, and a drag could never start from it. The shown tag is framed (managers.py)."""
     kw = {"icon_value": icon} if isinstance(icon, int) else {"icon": icon}       # our own drawing (Phong) or Blender's
-    op = layout.operator("blenda4d.om_tag_pick", text="", emboss=on, depress=on, **kw)
-    op.name, op.key = ob.name, key
+    layout.label(text="", **kw)
 
 
 class BLENDA4D_OT_om_tag_pick(bpy.types.Operator):

@@ -30,6 +30,11 @@ class BLENDA4D_Prefs(bpy.types.AddonPreferences):
                     "objects are listed, and collections are seen in Blender's Outliner. Collections Blenda 4D makes "
                     "for itself are never listed",
         update=lambda self, context: _om_collections_changed())
+    om_custom_icons: bpy.props.BoolProperty(
+        name="Show Custom Icons", default=True,
+        description="Objects and tags show the icons and colours you gave them (Icon rows on their Basic page). "
+                    "Off: every row shows its usual icon; your icons are kept for when you turn this on again",
+        update=lambda self, context: [a.tag_redraw() for w in context.window_manager.windows for a in w.screen.areas])
     new_camera_only: bpy.props.BoolProperty(
         name="New Scene: Camera Only", default=False,
         description="Every new scene starts with only a camera: no cube and no light. Off: a new scene starts with "
