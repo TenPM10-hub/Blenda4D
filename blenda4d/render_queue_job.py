@@ -69,9 +69,10 @@ def blenda(name):
 
 
 def tokens_mod():
-    """render_tokens, loaded for its expand() alone. Its handlers are not registered here: the render_post
-    handler would put the token text back between the queue's frames, and an animation would mix token
-    names into its files. Loaded from the file, so it works whatever the folder is called."""
+    """render_tokens, loaded for its expand() alone. Its handlers are not registered here: the queue renders
+    frame by frame, and the restore handler fires once per frame, putting the token text back between frames
+    so the next frame expands again and an animation mixes token names into its files. Loaded from the file,
+    so it works whatever the folder is called."""
     if "tokens" not in _mods:
         mod = None
         try:

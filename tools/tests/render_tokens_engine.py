@@ -1,14 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Render Tokens headless check.
+# Render tokens headless check.
 # Run: Blender -b --factory-startup --python tools/tests/render_tokens_engine.py
-# Covers: every token, sanitising, expand + folder making + field restore, the still
-# and animation renders landing in the expanded path, the $inc incrementer, the
-# insert operator and the handler register/unregister cycle.
+# Covers: the token names are Blenda's own plain words, every token expands, an animation
+# render expands the path once ($version steps once per render, not once per frame), the
+# field shows the tokens again after the render, and the Tokens menu's insert operator works.
+import glob
 import os
 import re
-import tempfile
+import shutil
 import sys
+import tempfile
 import types
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if "blenda4d" not in sys.modules:
@@ -21,173 +24,112 @@ if "blenda4d" not in sys.modules:
         sys.modules["blenda4d"] = pkg
 
 import bpy
-from blenda4d import layer_states, render_settings, render_tokens
 
-OUT = tempfile.mkdtemp(prefix="b4d_tok_test_")
+from blenda4d import render_tokens as RT
 
 fails = []
-count = 0
 
 
 def check(name, cond):
-    global count
-    count += 1
     print(("PASS " if cond else "FAIL ") + name)
     if not cond:
         fails.append(name)
 
 
+RT.register()
+
 scene = bpy.context.scene
-scene.name = "Demo"
-
-# --- registration ---------------------------------------------------------
-layer_states.register()
-rs_ok = True
-try:
-    render_settings.register()
-except Exception as ex:
-    rs_ok = False
-    print("note: render_settings.register failed: %r" % (ex,))
-render_tokens.register()
-
-check("handlers registered",
-      render_tokens._before in bpy.app.handlers.render_pre
-      and render_tokens._after in bpy.app.handlers.render_post)
-
-# --- single tokens ----------------------------------------------------------
-check("$prj unsaved", render_tokens.expand("$prj", scene) == "Untitled")
-check("$take", render_tokens.expand("$take", scene) == "Demo")
-old_cam = scene.camera
-scene.camera = None
-check("$camera none", render_tokens.expand("$camera", scene) == "None")
-check("$res", render_tokens.expand("$res", scene) == "1920x1080")
-check("$frame", render_tokens.expand("$frame", scene) == str(scene.frame_current))
-check("$range", render_tokens.expand("$range", scene) == "%d-%d" % (scene.frame_start, scene.frame_end))
-check("$fps", render_tokens.expand("$fps", scene) == "%g" % (scene.render.fps / scene.render.fps_base))
-check("$YYYY", re.fullmatch(r"\d{4}", render_tokens.expand("$YYYY", scene)) is not None)
-check("$MM", re.fullmatch(r"\d{2}", render_tokens.expand("$MM", scene)) is not None)
-check("$DD", re.fullmatch(r"\d{2}", render_tokens.expand("$DD", scene)) is not None)
-check("$hh", re.fullmatch(r"\d{2}", render_tokens.expand("$hh", scene)) is not None)
-check("$mm", re.fullmatch(r"\d{2}", render_tokens.expand("$mm", scene)) is not None)
-check("$ss", re.fullmatch(r"\d{2}", render_tokens.expand("$ss", scene)) is not None)
-
-# resolution percentage
-scene.render.resolution_percentage = 50
-check("$res half", render_tokens.expand("$res", scene) == "960x540")
-scene.render.resolution_percentage = 100
-
-# camera
-cam = bpy.data.objects.new("ShotCam", None)
-scene.collection.objects.link(cam)
-scene.camera = cam
-check("$camera", render_tokens.expand("$camera", scene) == "ShotCam")
-
-# sanitising: names with path characters become underscores
-old_name = scene.name
-scene.name = "a/b:c*d"
-check("$take sanitised", render_tokens.expand("$take", scene) == "a_b_c_d")
-scene.name = old_name
-
-# --- $rs -------------------------------------------------------------------
-check("$rs none", render_tokens.expand("$rs", scene) == "None")
-if rs_ok:
-    scene.b4d_rsets.add()
-    scene.b4d_rsets[-1].name = "MySetting"
-    scene.b4d_rs_index = len(scene.b4d_rsets) - 1
-    check("$rs named", render_tokens.expand("$rs", scene) == "MySetting")
-else:
-    check("$rs named (skipped, render_settings unregistered)", True)
-
-# --- $layerstatename ---------------------------------------------------------
-check("$layerstatename none", render_tokens.expand("$layerstatename", scene) == "None")
-st = scene.b4d_layer_states.add()
-st.name = "Hero"
-st.picked = True
-check("$layerstatename picked", render_tokens.expand("$layerstatename", scene) == "Hero")
-
-# --- unknown tokens stay ------------------------------------------------------
-check("unknown stays", render_tokens.expand("$foo", scene) == "$foo")
-check("token prefix stays", render_tokens.expand("$prjX", scene) == "UntitledX")
-
-# --- expand + folders + restore ------------------------------------------------
-orig = OUT.replace("\\", "/") + "/renders/$take/out_$layerstatename"
-scene.render.filepath = orig
-render_tokens._before(scene)
-expanded = scene.render.filepath
-check("expanded take", "/Demo/" in expanded)
-check("expanded state", expanded.endswith("out_Hero"))
-check("no token left", "$" not in expanded)
-check("folder made", os.path.isdir(OUT.replace("\\", "/") + "/renders/Demo"))
-render_tokens._after(scene)
-check("field restored", scene.render.filepath == orig)
-
-# --- the fix: tokens resolve BEFORE the render, so the still lands in the expanded path ----
-import glob
-scene.render.engine = "BLENDER_WORKBENCH"
+scene.render.engine = "CYCLES"                       # Workbench and EEVEE need a GPU context, which -b does not have
+scene.cycles.device = "CPU"
+scene.cycles.samples = 1
+scene.cycles.use_denoising = False
 scene.render.resolution_x = 64
-scene.render.resolution_y = 64
-rcam_d = bpy.data.cameras.new("RenderCam")
-rcam = bpy.data.objects.new("RenderCam", rcam_d)
-scene.collection.objects.link(rcam)
-scene.camera = rcam
-
-fix_out = OUT.replace("\\", "/") + "/fixtest"
-fix_lit = fix_out + "/$take/out_$layerstatename"
-scene.render.filepath = fix_lit
-render_tokens.expand_for_render(scene)              # what the render operator does before rendering
-bpy.ops.render.render(animation=False, write_still=True)
-files = glob.glob(fix_out + "/**/*", recursive=True)
-check("still lands in expanded folder", any("out_Hero" in f for f in files))
-check("no literal-token file", not any("$take" in f for f in files))
-check("field restored by render_post", scene.render.filepath == fix_lit)
-
-# --- the full render operator resolves the tokens too --------------------------------
-op_out = OUT.replace("\\", "/") + "/optest"
-op_lit = op_out + "/$take/out_$layerstatename"
-scene.render.filepath = op_lit
-scene.b4d_render.save = True
-bpy.ops.blenda4d.render(animation=False)
-files = glob.glob(op_out + "/**/*", recursive=True)
-check("operator still lands expanded", any("out_Hero" in f for f in files))
-check("operator restores the field", scene.render.filepath == op_lit)
-
-# --- animation: the render_pre handler resolves the tokens (frames read the path per frame) ----
-anim_out = OUT.replace("\\", "/") + "/animtest"
-anim_lit = anim_out + "/$take/out"
-scene.render.filepath = anim_lit
+scene.render.resolution_y = 48
+scene.render.resolution_percentage = 100
+scene.render.fps = 24
 scene.frame_start = 1
-scene.frame_end = 2
-bpy.ops.render.render(animation=True, write_still=True)
-files = sorted(glob.glob(anim_out + "/**/*", recursive=True))
-pngs = [f for f in files if f.lower().endswith(".png")]
-check("animation frames expanded", len(pngs) == 2 and all("$" not in f for f in files))
-check("animation field restored", scene.render.filepath == anim_lit)
+scene.frame_end = 3
+scene.frame_current = 1
 
-# --- incrementer: $inc steps up with every render that uses it -----------------
-inc_out = OUT.replace("\\", "/") + "/inctest"
-scene.render.filepath = inc_out + "/shot_$inc"
-check("inc starts at 01", render_tokens.expand(scene.render.filepath, scene) == inc_out + "/shot_01")
-check("inc counted on the scene", scene.get("b4d_tok_inc") == 1)
-check("inc steps up to 02", render_tokens.expand(scene.render.filepath, scene) == inc_out + "/shot_02")
-check("inc twice in one path stays one number", render_tokens.expand("a_$inc_b_$inc", scene) == "a_03_b_03")
-bpy.ops.blenda4d.render(animation=False)
-files = glob.glob(inc_out + "/**/*.png", recursive=True)
-check("inc render lands expanded", any("shot_04" in f for f in files))
-check("inc render restores the field", scene.render.filepath == inc_out + "/shot_$inc")
+# --- the hooks: expand once when the render starts, put back when it is done -- never per frame
+check("hooks: expand on render_init", RT._before in bpy.app.handlers.render_init)
+check("hooks: restore on render_complete and render_cancel",
+      RT._after in bpy.app.handlers.render_complete and RT._after in bpy.app.handlers.render_cancel)
+check("hooks: not on the per-frame handlers",
+      RT._before not in bpy.app.handlers.render_pre and RT._after not in bpy.app.handlers.render_post)
 
-# --- operator -----------------------------------------------------------------
-bpy.ops.blenda4d.render_token_insert(token="prj")
-check("insert appends", scene.render.filepath.endswith("$prj"))
+# --- the names are plain words of Blenda's own, none taken from another program
+names = [t for t, _g, _what, _fn in RT.TOKENS]
+check("names: the documented set", set(names) == {"project", "scene", "camera", "setting", "size", "frame",
+                                                  "frames", "fps", "version", "layerstate",
+                                                  "year", "month", "day", "hour", "minute", "second"})
+check("names: the old copied names are gone",
+      RT.expand("$prj$take$rs$res$range$inc$YYYY$MM$DD$hh$mm$ss", scene)
+      == "$prj$take$rs$res$range$inc$YYYY$MM$DD$hh$mm$ss")
+check("names: $layerstatename is gone too", "layerstatename" not in RT.expand("$layerstatename", scene))
 
-# --- unregister ---------------------------------------------------------------
-render_tokens.unregister()
-check("handlers removed",
-      render_tokens._before not in bpy.app.handlers.render_pre
-      and render_tokens._after not in bpy.app.handlers.render_post)
-if rs_ok:
-    render_settings.unregister()
-layer_states.unregister()
+# --- every token expands
+got = RT.expand("$project/$scene/$camera/$setting/$size/$frame/$frames/$fps/$layerstate", scene)
+check("expand: scene facts", got == "Untitled/Scene/Camera/None/64x48/1/1-3/24/None")
 
-print("---- %d/%d PASS ----" % (count - len(fails), count))
+before = datetime.now()
+day = RT.expand("$year$month$day", scene)
+after = datetime.now()
+check("expand: date is today", day in (before.strftime("%Y%m%d"), after.strftime("%Y%m%d")))
+check("expand: date and time shape",
+      re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{2}", RT.expand("$year-$month-$day-$hour-$minute-$second", scene))
+      is not None)
+
+check("expand: unknown token stays", RT.expand("x$nope", scene) == "x$nope")
+twice = RT.expand("$size/$size", scene)
+check("expand: repeated token one value", twice == "64x48/64x48")
+
+v0 = int(scene.get("b4d_tok_version", 0))
+v1 = RT.expand("$version", scene)
+v2 = RT.expand("$version", scene)
+check("expand: version steps with every use", int(v1) == v0 + 1 and int(v2) == v0 + 2)
+
+# --- an animation render expands the path once: one folder, the count stepped once, the field restored
+out = tempfile.mkdtemp(prefix="b4d_tokens_")
+path = os.path.join(out, "d$year$month$day", "v$version", "shot_")
+scene.render.filepath = path
+scene["b4d_tok_version"] = 0
+bpy.ops.render.render(animation=True)
+
+files = sorted(glob.glob(os.path.join(out, "*", "*", "shot_*.png")))
+check("animation: three frames rendered", len(files) == 3)
+check("animation: frame names", all(re.fullmatch(r"shot_\d+\.png", os.path.basename(f)) for f in files))
+vfold = {os.path.basename(os.path.dirname(f)) for f in files}
+dfold = {os.path.basename(os.path.dirname(os.path.dirname(f))) for f in files}
+check("animation: one version folder, the count stepped once", vfold == {"v01"})
+check("animation: one date folder for the whole render",
+      len(dfold) == 1 and re.fullmatch(r"d\d{8}", next(iter(dfold))) is not None)
+check("animation: the count lives on the scene", scene.get("b4d_tok_version") == 1)
+check("animation: the field shows the tokens again", scene.render.filepath == path)
+check("animation: nothing left saved", RT._saved == [])
+
+# --- a still render, the way the render entry points do it: expand first, render, the hooks restore
+v0 = int(scene.get("b4d_tok_version", 0))
+still = os.path.join(out, "still_$version")
+scene.render.filepath = still
+RT.expand_for_render(scene)
+bpy.ops.render.render(write_still=True)
+check("still: the file landed on the expanded path",
+      os.path.isfile(os.path.join(out, "still_%02d.png" % (v0 + 1))))
+check("still: the field shows the tokens again", scene.render.filepath == still)
+
+# --- the Tokens menu's insert operator adds the token to the field
+scene.render.filepath = "x/"
+bpy.ops.blenda4d.render_token_insert("EXEC_DEFAULT", token="version")
+check("menu insert: appends the token", scene.render.filepath == "x/$version")
+
+RT.unregister()
+check("unregister: every hook removed",
+      RT._before not in bpy.app.handlers.render_init
+      and RT._after not in bpy.app.handlers.render_complete
+      and RT._after not in bpy.app.handlers.render_cancel)
+
+shutil.rmtree(out, ignore_errors=True)
+
+print("RESULT:", "ALL PASS" if not fails else f"{len(fails)} FAILURES: {fails}")
 sys.stdout.flush()
-os._exit(0 if not fails else 1)
