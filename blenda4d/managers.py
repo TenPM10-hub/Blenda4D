@@ -113,6 +113,15 @@ _clicks = ["", 0.0]          # last Object Manager click: row name, time (two on
 _renamed = [0.0]
 
 
+def _set_active(context, ob):
+    """Make ob the active object. An object outside the active view layer (a camera in a collection this layer
+    leaves out) cannot be: Blender raises, and the click then just leaves the active object as it was."""
+    try:
+        context.view_layer.objects.active = ob
+    except RuntimeError:
+        pass
+
+
 class BLENDA4D_OT_om_select(bpy.types.Operator):
     bl_idname = "blenda4d.om_select"
     bl_label = "Select"
@@ -218,8 +227,8 @@ class BLENDA4D_OT_om_select(bpy.types.Operator):
         except RuntimeError:
             pass
         if ob.select_get() or not ob.visible_get() and not (self.extend and act == ob):
-            context.view_layer.objects.active = ob        # switched off (hidden): Blender cannot select it, but it is
-                                                          # the active object, shown in the Attribute Manager (C4D)
+            _set_active(context, ob)                      # switched off (hidden): Blender cannot select it, but it is
+                                                          # the active object, shown in the Attribute Manager
         elif act == ob:                                   # took the active object out: the next selected one leads
             context.view_layer.objects.active = next((o for o in context.selected_objects), None)
         return {"FINISHED"}
@@ -1028,7 +1037,7 @@ class BLENDA4D_OT_om_box(bpy.types.Operator):
             if hits and not self.tags_before:            # the Attribute Manager shows the first tag of the box
                 ob, slot = hits[0]
                 context.window_manager.b4d_am_subject = f"{material_tag.SUBJECT}:{ob.name}:{slot}"
-                context.view_layer.objects.active = ob
+                _set_active(context, ob)
             self.region.tag_redraw()
             return
         hit = self._hit(context)
@@ -1039,7 +1048,7 @@ class BLENDA4D_OT_om_box(bpy.types.Operator):
                 pass
         if hit and (context.view_layer.objects.active not in hit or not self.add):
             if context.view_layer.objects.active is None or not context.view_layer.objects.active.select_get():
-                context.view_layer.objects.active = hit[0]
+                _set_active(context, hit[0])
         self.region.tag_redraw()
 
     def modal(self, context, event):
@@ -1055,7 +1064,7 @@ class BLENDA4D_OT_om_box(bpy.types.Operator):
             self._apply(context, event)
             hit = self._hit(context)
             if hit and not self.add:
-                context.view_layer.objects.active = hit[0]
+                _set_active(context, hit[0])
             context.window_manager.b4d_am_subject = ""
             _box[:] = []
             self.region.tag_redraw()

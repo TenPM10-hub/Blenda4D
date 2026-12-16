@@ -11,6 +11,7 @@ from . import roles
 STRIPS = {"PALETTE": (62, 1.726, 1.0),     # the command bar never shrinks (Joseph): a fixed size, its overflow under >
           "DOC_TABS": (30, 1.0, 0.8), "OM_BAR": (30, 1.0, 0.8), "MM_BAR": (30, 1.0, 0.8),
           "AB_BAR": (30, 1.0, 0.8), "TIMELINE": (97, 1.0, 0.6), "TL_BAR": (64, 1.0, 0.75), "VIEW_TABS": (30, 1.0, 0.8), "PV_TOP": (60, 1.0, 0.75)}
+PANEL_INSET = 7              # layout px Blender leaves above a panel's first row (Classic's bar scrolls it away)
 _tried = {}                  # area -> (height, zoom asked for): asked once, whatever Blender makes of it
 _pending = set()
 _handles = []
@@ -26,8 +27,11 @@ def wanted(area, role):
     from . import build
     height, zoom, smallest = STRIPS[role]
     if role == "PALETTE":                                 # Modern: the whole bar 18 % smaller (build.MODERN_BAR)
+        from . import style
         height = build.palette_px()
         zoom *= height / build.PALETTE_PX
+        if not style.is_modern():                         # Classic: less zoom (smaller icons), larger buttons (style.py)
+            zoom = style.CLASSIC_BAR_ZOOM
     share = area.height / max(1.0, build.px(height))
     return zoom * min(1.0, max(smallest, share))
 
@@ -41,6 +45,11 @@ def _apply(window, area, region, zoom):
         elif zoom < 0.999:
             f = (1.0 / zoom - 1.0) / 2.0
             bpy.ops.view2d.zoom_out(zoomfacx=-f, zoomfacy=-f)
+        if roles.role(area) == "PALETTE":
+            from . import style
+            if not style.is_modern():                     # Classic: Blender's fixed inset above a panel scrolled away,
+                inset = round(PANEL_INSET * zoom * bpy.context.preferences.system.ui_scale)   # so the bar hugs its buttons
+                bpy.ops.view2d.pan(deltax=0, deltay=-inset)
 
 
 def _watch():

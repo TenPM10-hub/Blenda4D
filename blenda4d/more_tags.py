@@ -495,8 +495,9 @@ def _channelbag(ob, make):
 
 
 def _noise(ob, tag, chans):
-    """chans: {data path: (amplitudes x3 or None, frequency Hz)}. One noise modifier named after the tag on each
-    delta channel; channels left out lose this tag's modifier, and their curve goes when nothing else is on it."""
+    """chans: {data path: (amplitudes x3 or None, frequency Hz[, together])}. One noise modifier named after the tag on
+    each delta channel; channels left out lose this tag's modifier, and their curve goes when nothing else is on it.
+    together: the three axes share one noise (Uniform scale grows and shrinks evenly instead of wobbling per axis)."""
     cb = _channelbag(ob, any(v and v[0] for v in chans.values()))
     if cb is None:
         return
@@ -526,7 +527,8 @@ def _noise(ob, tag, chans):
                 m.name = tag
             m.strength = abs(amp) * 2.0                  # Blender's noise swings half its strength either way
             m.scale = fps / max(want[1], 0.01)
-            m.phase = seed * 0.731 + i * 17.3 + {"delta_location": 0, "delta_rotation_euler": 53.1, "delta_scale": 97.7}[path]
+            together = bool(want and len(want) > 2 and want[2])
+            m.phase = seed * 0.731 + (0 if together else i) * 17.3 + {"delta_location": 0, "delta_rotation_euler": 53.1, "delta_scale": 97.7}[path]
             m.depth = 1
 
 
@@ -538,7 +540,8 @@ def _vibrate(ob):
     rot = tuple(t.vib_rot_amp)
     _noise(ob, "Vibrate", {
         "delta_location": (tuple(t.vib_pos_amp) if t.vib_pos else None, t.vib_pos_freq),
-        "delta_scale": (((t.vib_scl_amp[0],) * 3 if t.vib_scl_uniform else tuple(t.vib_scl_amp)) if t.vib_scl else None, t.vib_scl_freq),
+        "delta_scale": (((t.vib_scl_amp[0],) * 3 if t.vib_scl_uniform else tuple(t.vib_scl_amp)) if t.vib_scl else None, t.vib_scl_freq,
+                        t.vib_scl_uniform),
         "delta_rotation_euler": (tuple(rot) if t.vib_rot else None, t.vib_rot_freq)})
 
 

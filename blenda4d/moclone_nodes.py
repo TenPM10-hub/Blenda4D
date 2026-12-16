@@ -533,7 +533,29 @@ def build_cloner(nodes, links, o, kids, effect=None):
     # every clone its own colour.
     gen = bpy.data.objects.get(nodes.id_data.get("b4d_owner", ""))
     bare = cloner_material(gen) or clone_color_material()
+    from .generators_nodes import _null_parts
+    from .primitives import has_material
     for child, rel in kids:
+        parts = _null_parts(child)
+        if parts:                                     # a Null: one clone of everything under it, each part its own material
+            join = nodes.new("GeometryNodeJoinGeometry")
+            for part in parts:
+                pi = nodes.new("GeometryNodeObjectInfo"); pi.transform_space = "RELATIVE"
+                pi.inputs["Object"].default_value = part
+                pg = pi.outputs["Geometry"]
+                if not has_material(part):
+                    sm = nodes.new("GeometryNodeSetMaterial"); links.new(pg, sm.inputs["Geometry"])
+                    sm.inputs["Material"].default_value = bare
+                    pg = sm.outputs["Geometry"]
+                links.new(pg, join.inputs[0])
+            place = nodes.new("GeometryNodeObjectInfo"); place.transform_space = "RELATIVE"
+            place.inputs["Object"].default_value = child
+            inv = nodes.new("FunctionNodeInvertMatrix"); links.new(place.outputs["Transform"], inv.inputs["Matrix"])
+            local = nodes.new("GeometryNodeTransform"); local.inputs["Mode"].default_value = "Matrix"
+            links.new(join.outputs[0], local.inputs["Geometry"]); links.new(inv.outputs[0], local.inputs["Transform"])
+            turned = gc.move(nodes, links, local.outputs[0], rotation=place.outputs["Rotation"], scale=place.outputs["Scale"])
+            shapes.append(gc.switch(nodes, links, "GEOMETRY", o["Reset Coordinates"], join.outputs[0], turned))
+            continue
         # Reset Coordinates: each clone is the child as it is in its own space; off: the child keeps its offset from the Cloner
         own = nodes.new("GeometryNodeObjectInfo"); own.transform_space = "ORIGINAL"
         own.inputs["Object"].default_value = child
@@ -542,7 +564,6 @@ def build_cloner(nodes, links, o, kids, effect=None):
         place.inputs["Object"].default_value = child
         turned = gc.move(nodes, links, own.outputs["Geometry"], rotation=place.outputs["Rotation"], scale=place.outputs["Scale"])
         shape = gc.switch(nodes, links, "GEOMETRY", o["Reset Coordinates"], rel, turned)
-        from .primitives import has_material
         if not has_material(child):
             # a child with no material wears the Cloner's material, or Clone Color when the Cloner has none
             sm = nodes.new("GeometryNodeSetMaterial"); links.new(shape, sm.inputs["Geometry"])

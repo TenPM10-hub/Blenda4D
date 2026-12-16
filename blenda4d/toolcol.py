@@ -17,7 +17,7 @@ from gpu_extras.batch import batch_for_shader
 
 from . import bars, icons, roles, strip, switch
 
-WIDTH = 70             # px at UI scale 1: the column, whatever the window size
+WIDTH = 57             # px at UI scale 1: the column, whatever the window size (as wide as the create column, Joseph)
 CELL = 48
 LEAST = 36             # the Modeling tab's many tools get no smaller than this, then the column scrolls
 TOP = 6
@@ -26,7 +26,8 @@ ICON = 0.62            # the icon's share of the cell
 TIP_GAP = 6
 VIEW_BG = None                               # the column's colour inside a viewport; None: strip.BG, as elsewhere
 GRIP = 0               # px: the gripper above the first button (Modern: palettes.py)
-CLASSIC = {"WIDTH": WIDTH, "CELL": CELL, "LEAST": LEAST, "TOP": TOP, "GAP": GAP, "ICON": ICON, "VIEW_BG": None, "GRIP": 0}
+CLASSIC = {"WIDTH": WIDTH, "CELL": CELL, "LEAST": CELL,   # Classic: full-size buttons, the column scrolls (Joseph, Dec 16)
+            "TOP": TOP, "GAP": GAP, "ICON": ICON, "VIEW_BG": None, "GRIP": 0}
 MODERN = {"WIDTH": 32, "CELL": 30, "LEAST": 24, "TOP": 4, "GAP": 6, "ICON": 0.68, "GRIP": 10,   # measured on the mock-ups
           # the viewport lays a faint light veil over what is drawn in it (on screen 0.88 x colour + 8 of 255), so
           # inside one the column is painted darker to come out as dark as the create column (Joseph: the same
@@ -310,6 +311,7 @@ def _layout(window):
             here.append((x0, y - cell, x0 + cell, y, items.pop(0)))
             y -= cell
         boxes[a.as_pointer()] = here
+    _state["cell"] = cell / s                             # the create column draws its buttons this size too (strip.py)
     return boxes
 
 

@@ -318,6 +318,13 @@ def frame_span(scene):
     return scene.frame_current, scene.frame_current, 1
 
 
+def _manual_seed(p):
+    """Manual picked with From and To never set (both 0) rendered frame 0 alone: start them at the scene's range."""
+    if p.frame_range == "MANUAL" and p.frame_from == 0 and p.frame_to == 0:
+        sc = _sc(p)
+        p.frame_from, p.frame_to = sc.frame_start, sc.frame_end
+
+
 def _span_get(index):
     def get(self):
         return frame_span(_sc(self))[index]
@@ -388,7 +395,8 @@ class BLENDA4D_RenderProps(bpy.types.PropertyGroup):
     use_scene_fps: bpy.props.BoolProperty(name="Use Scene Frame Rate", default=True,
                                             description="Render at the scene's frame rate; off, render at the rate below")
     fps: bpy.props.IntProperty(description="Frames per second for this render when the scene's own rate is not used", name="Frame Rate", default=30, min=1, max=1000)
-    frame_range: bpy.props.EnumProperty(description='Which frames are rendered', name="Frame Range", items=FRAME_RANGES, default="CURRENT")
+    frame_range: bpy.props.EnumProperty(description='Which frames are rendered', name="Frame Range", items=FRAME_RANGES, default="CURRENT",
+                                        update=lambda s, c: _manual_seed(s))
     frame_from: bpy.props.IntProperty(description='The first frame rendered when the range is Manual', name="From", default=0)
     frame_to: bpy.props.IntProperty(description='The last frame rendered when the range is Manual', name="To", default=0)
     frame_step: bpy.props.IntProperty(description='Render every nth frame', name="Frame Step", default=1, min=1)
@@ -804,16 +812,18 @@ class BLENDA4D_OT_render(bpy.types.Operator):
         if bpy.app.is_job_running("RENDER"):
             self.report({"INFO"}, "A render is running")
             return {"CANCELLED"}
-        prepare(scene, self.animation)
-        prime_simulations(scene, scene.frame_end if self.animation else scene.frame_current)
-        keep = scene.b4d_render.save or self.animation       # animations are always written
+        span = frame_span(scene)
+        anim = self.animation or span[0] != span[1]          # Render follows the Frame Range too: more than one frame
+        prepare(scene, anim)                                  # is an animation, whichever button started it
+        prime_simulations(scene, scene.frame_end if anim else scene.frame_current)
+        keep = scene.b4d_render.save or anim                 # animations are always written
         from . import viewer
         if not bpy.app.background:
-            first, last = (scene.frame_start, scene.frame_end) if self.animation else (scene.frame_current,) * 2
+            first, last = (scene.frame_start, scene.frame_end) if anim else (scene.frame_current,) * 2
             viewer.begin(scene, first, last, keep)
         try:
             res = bpy.ops.render.render("EXEC_DEFAULT" if bpy.app.background else "INVOKE_DEFAULT",
-                                        animation=self.animation, write_still=not self.animation and (keep or not bpy.app.background))
+                                        animation=anim, write_still=not anim and (keep or not bpy.app.background))
         except RuntimeError as ex:
             viewer.failed()
             _restore()

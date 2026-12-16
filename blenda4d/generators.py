@@ -275,7 +275,7 @@ def rebuild(gen):
                 set_input(mod, it.identifier, it.default_value)
             except Exception:
                 pass
-    gen["b4d_kids"] = [o.name for o in kids]
+    gen["b4d_kids"] = _kid_sig(kids)
     gen["b4d_kids_mat"] = _kids_mat(gen, kids)
     from .moclone_gens import FX_GENS, OWN_SIG
     if k in FX_GENS + OWN_SIG:
@@ -299,7 +299,7 @@ def _needs_rebuild(gen):
         if list(gen.get("b4d_fx_sig", [])) != moclone_fx.signature(gen):
             return True
     kids = inputs_of(gen)
-    if list(gen.get("b4d_kids", [])) != [o.name for o in kids]:
+    if list(gen.get("b4d_kids", [])) != _kid_sig(kids):
         return True
     return gen.get("b4d_kids_mat", "") != _kids_mat(gen, kids)    # a child given its first material, or its last taken
 
@@ -310,7 +310,21 @@ def _kids_mat(gen, kids):
     from .primitives import has_material
     own = next((sl.material.name for sl in gen.material_slots if sl.material), "") if hasattr(gen, "material_slots") else ""
     # one string: an ID property array holds only numbers (a mixed list raised TypeError and stopped every rebuild)
-    return "".join(str(int(has_material(o))) for o in kids) + "|" + own
+    return "".join(str(int(has_material(o))) for o in _with_parts(kids)) + "|" + own
+
+
+def _with_parts(kids):
+    """The inputs, each Null followed by the objects under it (a Cloner clones a Null as all of them together)."""
+    out = []
+    for o in kids:
+        out.append(o)
+        out += gn._null_parts(o) or []
+    return out
+
+
+def _kid_sig(kids):
+    """The inputs' names, a Null's parts as Null>part: an object put under (or taken out of) a Null rebuilds too."""
+    return [o.name if o in kids else f"{o.parent.name}>{o.name}" for o in _with_parts(kids)]
 
 
 def _consume(ob):
@@ -370,7 +384,7 @@ def sync_nodes(scene):
         if _needs_rebuild(gen):
             rebuild(gen)
         if gn.KINDS[k][3] and enabled(gen):
-            for o in inputs_of(gen):
+            for o in (_with_parts(inputs_of(gen)) if k == "cloner" else inputs_of(gen)):
                 if o.type == "MESH":
                     keep.add(o.name)
                     _consume(o)

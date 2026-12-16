@@ -15,14 +15,15 @@ import bpy
 from . import roles
 
 DOC_TABS_PX = 30
-PALETTE_PX = 62
+PALETTE_PX = 62               # Modern's bar is drawn from this (MODERN_BAR)
+CLASSIC_PALETTE_PX = 52       # Classic's bar hugs its buttons: no empty band above or below them (Joseph, Dec 16)
 MODERN_BAR = 0.82            # Modern's command bar is drawn 18 % smaller than Classic's (Joseph), its strip as much lower
 
 
 def palette_px():
     """The command bar's height at scale 1 in the style showing now."""
     from . import style
-    return int(round(PALETTE_PX * MODERN_BAR)) if style.is_modern() else PALETTE_PX
+    return int(round(PALETTE_PX * MODERN_BAR)) if style.is_modern() else CLASSIC_PALETTE_PX
 TIMELINE_PX = 97              # three rows (timeline.py)
 TOOL_ZOOM = {"PALETTE": 7}   # zoom steps (as Ctrl+scroll): larger icons, boxes stay square
 CREATE_PX = 57                # as wide as the viewport's own strip: the column stays put when it becomes an area

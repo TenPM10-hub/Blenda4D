@@ -106,7 +106,7 @@ KEYS = [
     ("Object Mode", "object.select_all", {"type": "A", "value": "PRESS", "shift": True}, [("action", "INVERT")]),
     # --- render: Ctrl+R renders the active view, Shift+R renders the scene into the render window
     ("Window", "render.render", {"type": "R", "value": "PRESS", "ctrl": True}, [("use_viewport", True)]),
-    ("Window", "render.render", {"type": "R", "value": "PRESS", "shift": True}, None),
+    ("Window", "blenda4d.render", {"type": "R", "value": "PRESS", "shift": True}, None),   # follows the Frame Range
     # --- timeline (Dope Sheet and Graph Editor): H frame all, S frame selected keys, O frame the current frame,
     # Tab switches between keys and curves, Space plays
     ("Dopesheet", "action.view_all", {"type": "H", "value": "PRESS"}, None),

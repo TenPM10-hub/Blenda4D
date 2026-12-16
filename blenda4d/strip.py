@@ -24,7 +24,7 @@ SIDE = 4               # px between the strip's edge and the cells (Blender's ow
 TOP = 4
 GAP = 10               # between groups
 RADIUS = 3
-ICON = 0.65            # icon picture (it has its own padding) as a share of the cell
+ICON = 0.56            # icon picture (it has its own padding) as a share of the cell: the tools column's icon size
 BG = (0.169, 0.169, 0.169, 1.0)        # 2b2b2b, the managers' background
 CELL_BG = (0.239, 0.239, 0.239, 1.0)
 DIVIDER = (0.19, 0.19, 0.19, 1.0)
@@ -204,7 +204,9 @@ def _layout(region):
     n = sum(1 for it in items if it)
     gaps = sum(1 for it in items if it is None)
     band = min(region.width, BAND * s) if BAND else region.width
-    cell = min(CELL * s, band - 2 * SIDE * s)             # as big as the tools column's, at every scale; when the
+    from . import toolcol
+    same = toolcol._state.get("cell") if not style.is_modern() else None
+    cell = min(CELL * s, band - 2 * SIDE * s, (same or CELL) * s)   # as big as the tools column's, at every scale; when the
     total = n * cell + gaps * GAP * s + 2 * TOP * s + GRIP * s   # strip is shorter it scrolls, as that column does
     high = region.height - _inset()
     _state["max_scroll"] = max(0.0, total - high)

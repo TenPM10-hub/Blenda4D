@@ -534,7 +534,19 @@ def _palette_button(row, op, icon=None, icon_value=0, depress=False, pic=None, *
     return o
 
 
-BUTTON = 24.0                # a command bar button's width in layout pixels (Blender's 20 x the bar's 1.2 scale)
+PALETTE_SCALE = [1.2]        # the command bar's button scale (style.py sets it: Classic zooms less, so its icons
+                             # match the tools column's, and scales its buttons more, so they keep their size)
+
+
+def palette_scale():
+    return PALETTE_SCALE[0]
+
+
+def button():
+    return 20.0 * palette_scale()
+
+
+BUTTON = 24.0                # a command bar button's width in layout pixels (Blender's 20 x the bar's scale), see button()
 DROPDOWN = 1.6               # the axis-space dropdown's width in buttons
 PANEL_MARGIN = 10.0          # Blender's inset at each side of a panel
 
@@ -665,17 +677,17 @@ def palette_fit(context, groups):
     s = context.preferences.system.ui_scale
     region = context.region
     free = region.width / max(0.1, fitzoom.zoom_of(region)) / s - 2 * PANEL_MARGIN      # in layout pixels at scale 1
-    gap = PALETTE_GAP * 6.0
+    gap = PALETTE_GAP * 5.0 * palette_scale()
 
     def total(gs):
-        return sum(w for g in gs for w, _d in g) * BUTTON + gap * max(0, len(gs) - 1)
+        return sum(w for g in gs for w, _d in g) * button() + gap * max(0, len(gs) - 1)
     if total(groups) <= free:
         return groups, []
-    keep, used, rest = [], BUTTON + gap, []                # room for the > button
+    keep, used, rest = [], button() + gap, []                # room for the > button
     for n, g in enumerate(groups):
         here = []
         for w, draw in g:
-            need = w * BUTTON + (gap if n and not here else 0)
+            need = w * button() + (gap if n and not here else 0)
             if not rest and used + need <= free:
                 here.append((w, draw))
                 used += need
@@ -708,7 +720,7 @@ def palette_cells(window):
     u = _palette_units(region)
     order = palettes.current(window, "COMMANDS")
     widths = {"orientation": DROPDOWN}
-    x = (PANEL_MARGIN + GRIP_W * BUTTON + PALETTE_GAP * 6.0) * u
+    x = (PANEL_MARGIN + GRIP_W * button() + PALETTE_GAP * 5.0 * palette_scale()) * u
     y0, y1 = region.height * 0.12, region.height * 0.88
     out, gap = [], False
     for i in order:
@@ -718,9 +730,9 @@ def palette_cells(window):
         if i == palettes._edit.get("drag"):
             continue
         if gap:
-            x += PALETTE_GAP * 6.0 * u
+            x += PALETTE_GAP * 5.0 * palette_scale() * u
             gap = False
-        w = widths.get(i, 1) * BUTTON * u
+        w = widths.get(i, 1) * button() * u
         out.append((x, y0, x + w, y1, i))
         x += w
     return area, region, out
@@ -733,7 +745,7 @@ def palette_grip(window):
     if region is None or not style.is_modern():
         return None
     u = _palette_units(region)
-    return region, (PANEL_MARGIN * u, 0, (PANEL_MARGIN + GRIP_W * BUTTON) * u, region.height)
+    return region, (PANEL_MARGIN * u, 0, (PANEL_MARGIN + GRIP_W * button()) * u, region.height)
 
 
 class BLENDA4D_OT_palette_more(bpy.types.Operator):
@@ -782,8 +794,7 @@ class BLENDA4D_PT_palette(roles.RolePanel, bpy.types.Panel):
         whole = self.layout.row(align=False)
         top = whole.row(align=True)                      # joined: only the separators below space the groups
         top.alignment = "LEFT"
-        top.scale_y = 1.2
-        top.scale_x = 1.2
+        top.scale_y = top.scale_x = palette_scale()
         if n_right is None:
             n_right = 2 if engines_shown() else 1        # Cycles and Octane sit at the right too, before the last group
         left, right = (keep, []) if rest or not n_right else (keep[:-n_right], keep[-n_right:])
@@ -799,8 +810,7 @@ class BLENDA4D_PT_palette(roles.RolePanel, bpy.types.Panel):
         if right:
             end = whole.row(align=True)
             end.alignment = "RIGHT"
-            end.scale_y = 1.2                            # the same size as the buttons on the left
-            end.scale_x = 1.2
+            end.scale_y = end.scale_x = palette_scale()     # the same size as the buttons on the left
             for n, g in enumerate(right):
                 if n:
                     end.separator(factor=PALETTE_GAP)

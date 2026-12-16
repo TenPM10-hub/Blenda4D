@@ -118,12 +118,18 @@ def name_label(row, text, indent=True, share=None):
     row.label(text=text)
 
 
+CLASSIC_BAR_ZOOM = 1.47      # Classic's command bar: icons as big as the tools column's (Joseph, Dec 16) ...
+CLASSIC_BAR_SCALE = 1.2 * 1.726 / CLASSIC_BAR_ZOOM     # ... and its buttons as big as before
+
+
 def refresh_flag():
     from . import strip, switch
     _modern[0] = switch.is_on() and chosen() == "MODERN"
     strip.palette(_modern[0])
     from . import toolcol
     toolcol.palette(_modern[0])
+    from . import bars
+    bars.PALETTE_SCALE[0] = 1.2 if _modern[0] else CLASSIC_BAR_SCALE
 
 
 # --- Modern icons --------------------------------------------------------------------------------------------------

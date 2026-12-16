@@ -161,6 +161,11 @@ bpy.ops.blenda4d.render(animation=True)
 files = sorted(f for f in _os.listdir(outd) if f.startswith("man_"))
 check(files == ["man_0003.png", "man_0005.png", "man_0007.png"], "Manual 3 to 7 step 2 (%s)" % files)
 check(scene.render.fps == 24 and scene.frame_step == 1, "frame rate and step put back")
+scene.render.filepath = _os.path.join(outd, "btn_")
+bpy.ops.blenda4d.render(animation=False)              # the Render button and Shift+R follow the Frame Range too (Discord)
+files = sorted(f for f in _os.listdir(outd) if f.startswith("btn_"))
+check(files == ["btn_0003.png", "btn_0005.png", "btn_0007.png"], "Render (not Render Animation) renders the Manual range (%s)" % files)
+p.frame_range = "CURRENT"
 scene.render.filepath = _os.path.join(outd, "still_")
 p.save = True
 bpy.ops.blenda4d.render(animation=False)

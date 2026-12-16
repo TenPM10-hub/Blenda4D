@@ -678,6 +678,18 @@ KINDS["motext"] = (_lab, _ins + INTERP + [("Tessellation", "INT", 2, c[3]) if c[
 
 # --- group construction ---------------------------------------------------------------------------
 
+def _null_parts(ob):
+    """The objects under a plain Null (an empty that is not a generator), at any depth, Nulls left out; None when ob
+    is something else. A Cloner reads a Null through them: Blender's Object Info sees nothing in an empty."""
+    if ob.type != "EMPTY" or ob.get("b4d_type"):
+        return None
+    out = []
+    for c in ob.children_recursive:
+        if c.type != "EMPTY" and not c.get("b4d_internal"):
+            out.append(c)
+    return out
+
+
 def make_group(name, kind, kids, owner):
     """A fresh node group for one generator object: its settings as inputs, Object Info per child, the builder's output."""
     from .node_arrange import drop_parts, park
