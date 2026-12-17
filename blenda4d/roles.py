@@ -7,6 +7,8 @@ there (VIEW_3D / UI / "Tool") and poll on the role of the area they are drawn in
 role is None and they stay hidden. Which manager an area is lives in the editor's hidden tab flags, so it survives
 saving, duplicating and switching.
 """
+import time
+
 import bpy
 
 ROLE_FLAGS = {
@@ -62,7 +64,40 @@ def shows(area, name):
     return role(area) == name
 
 
+_memo = {}                   # (area, editor, header shown) -> (role, when): asked ~700 times a redraw in a big layout
+MEMO_S = 0.25                # how long an answer is kept; set_role and a file load forget them at once
+
+
 def role(area):
+    if area is None:
+        return None
+    try:
+        space = area.spaces.active
+        key = (area.as_pointer(), space.as_pointer() if space is not None else 0,
+               area.type == "PROPERTIES" and space is not None and space.show_region_header)
+    except (ReferenceError, AttributeError):
+        return _role(area)
+    now = time.monotonic()
+    got = _memo.get(key)
+    if got is not None and now - got[1] < MEMO_S:
+        return got[0]
+    if len(_memo) > 400:
+        _memo.clear()
+    name = _role(area)
+    _memo[key] = (name, now)
+    return name
+
+
+def forget():
+    _memo.clear()
+
+
+@bpy.app.handlers.persistent
+def _on_load(*_a):
+    _memo.clear()
+
+
+def _role(area):
     if area is None or area.type != "PROPERTIES" or not len(area.spaces):
         return None                            # an area being changed can have no editor yet: never read it
     space = area.spaces.active
@@ -83,6 +118,7 @@ def role_of(context):
 
 
 def set_role(area, name):
+    _memo.clear()
     space = area.spaces.active
     try:
         space.context = "TOOL"
@@ -194,11 +230,16 @@ def _nav_watch():
 
 
 def register():
+    _memo.clear()
+    bpy.app.handlers.load_post.append(_on_load)
     hide_builtin_panels()
     _nav_handle.append(bpy.types.SpaceProperties.draw_handler_add(_nav_watch, (), "NAVIGATION_BAR", "POST_PIXEL"))
 
 
 def unregister():
+    if _on_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load)
+    _memo.clear()
     while _nav_handle:
         bpy.types.SpaceProperties.draw_handler_remove(_nav_handle.pop(), "NAVIGATION_BAR")
     restore_builtin_panels()

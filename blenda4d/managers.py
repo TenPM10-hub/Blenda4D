@@ -1503,6 +1503,13 @@ class BLENDA4D_PT_objects(roles.RolePanel, bpy.types.Panel):
     role = "OBJECTS"
 
     def draw(self, context):
+        _apart.append({})                                 # the divider and head are worked out once per draw, as the
+        try:                                              # overlay does (they were worked out three times a redraw)
+            self._draw(context)
+        finally:
+            _apart.pop()
+
+    def _draw(self, context):
         layout = self.layout
         if not head_apart(context.window.screen):          # a layout saved before the head had its own strip
             draw_om_head(layout, context)
@@ -1516,7 +1523,11 @@ class BLENDA4D_PT_objects(roles.RolePanel, bpy.types.Panel):
         split = max(0.01, min(0.95, dx / max(region.width, 1)))   # the column divider
         u = _unit(region)                                 # the cells that fit right of it: at a larger Size the tags
         cells = int((region.width - layer_x(context, region, rows)) / max(u, 1.0))   # past the edge are left out, so
-        for ob, depth in rows:                            # the row is not squeezed onto the dots
+        first, last = _drawn_rows(region, len(rows))      # rows scrolled out of view get an empty row of the same
+        for i, (ob, depth) in enumerate(rows):            # height: a big scene drew every row on every redraw (niwo, Dec 16)
+            if i < first or i > last:
+                col.label(text="")
+                continue
             self._row(col, ob, depth, tags, split, cells, (dx - 4 * context.preferences.system.ui_scale) / max(u, 1.0))
 
 
@@ -2809,7 +2820,10 @@ def _draw_swatches(context, region, rows):
     sx = status_x(context, region, rows)
     L = _layers() if layer_cells(context) else None
     lines = []
+    first, last = _drawn_rows(region, len(rows))
     for i, (ob, _d) in enumerate(rows):
+        if i < first or i > last:
+            continue
         b, t = _row_y(region, i)
         if t < 0 or b > region.height:
             continue
@@ -2882,6 +2896,18 @@ def _disc(shader, x, y, r, col):
     batch_for_shader(shader, "TRI_FAN", {"pos": pts}).draw(shader)
 
 
+def _drawn_rows(region, n, spare=3):
+    """The first and last row index on screen (with a few spare), from the same row positions _row_y uses."""
+    try:
+        h = row_height()
+        v2d = region.view2d
+        top = v2d.region_to_view(0, region.height)[1]
+        bottom = v2d.region_to_view(0, 0)[1]
+        return int(-top / h - rows_top()) - spare, int(-bottom / h - rows_top()) + spare
+    except Exception:
+        return 0, n
+
+
 def _row_y(region, i):
     h = row_height()
     top = region.view2d.view_to_region(0, -(rows_top() + i) * h, clip=False)[1]
@@ -2951,9 +2977,12 @@ def _draw_tree(context, region, rows, drop, shader):
     lines, boxes, names, ends = [], [], [], []
     cont = {}                                            # level -> does the line at that level go on below
     size = context.preferences.ui_styles[0].widget.points * s * _zoom(region)
+    first, last = _drawn_rows(region, n)
     for i, (ob, d) in enumerate(rows):
-        bottom, top = _row_y(region, i)
         cont[d] = nxt[i]
+        if i < first or i > last:                        # off screen: skipped before working out where it is
+            continue
+        bottom, top = _row_y(region, i)
         if bottom > region.height or top < 0:
             continue
         mid = (top + bottom) / 2
