@@ -72,6 +72,7 @@ def _setter(name):
                 setattr(owner, attr, arr)
             else:
                 setattr(owner, attr, value)
+            owner.id_data.update_tag()      # the shape is worked out again while the slider moves (Dec 16, 2026)
         except (AttributeError, ReferenceError, TypeError, ValueError, KeyError, IndexError):
             pass
         _last_set[0] = time.monotonic()

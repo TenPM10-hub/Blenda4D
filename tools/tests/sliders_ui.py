@@ -57,7 +57,22 @@ def page():
     return best
 
 
+def _seen():
+    """The viewport's drawing: how many times it drew, and the selected object's size it drew (Dec 16, 2026: a drag
+    changed the number but the viewport stayed as it was until the camera moved)."""
+    st["draws"] = st.get("draws", 0) + 1
+    ob = bpy.context.view_layer.objects.active
+    if ob is None:
+        st["drawn_dims"] = None
+        return
+    dg = bpy.context.evaluated_depsgraph_get()
+    ev = ob.evaluated_get(dg)
+    points = len(ev.data.vertices) if ev.type == "MESH" else 0
+    st["drawn_dims"] = (tuple(round(d, 4) for d in ob.dimensions), points, sum(1 for _ in dg.object_instances))
+
+
 def setup():
+    st["h3d"] = bpy.types.SpaceView3D.draw_handler_add(_seen, (), "WINDOW", "POST_PIXEL")
     from blenda4d import style
     style.choose(STYLE)
     bpy.ops.blenda4d.add_kind(kind="cloner")
@@ -126,11 +141,18 @@ def drag(tag):
         st["dx"] = 0.25 * (x1 - x0)
         ev("MOUSEMOVE", "NOTHING", st["x"], st["y"])
         ev("LEFTMOUSE", "PRESS", st["x"], st["y"])
-    out = [lambda: None, press, lambda: None]
+
+    def before():
+        st["d0"], st["dims0"] = st.get("draws", 0), st.get("drawn_dims")
+
+    def live():
+        check(f"{tag}: the viewport follows the drag", st.get("draws", 0) > st["d0"] and st.get("drawn_dims") != st["dims0"],
+              f"draws {st['d0']} -> {st.get('draws')}, size {st['dims0']} -> {st.get('drawn_dims')}")
+    out = [lambda: None, press, lambda: None, before]
     for k in range(1, 7):
         out.append(lambda k=k: ev("MOUSEMOVE", "NOTHING", st["x"] + st["dx"] * k / 6, st["y"]))
         if k == 3:
-            out.append(lambda: shot(f"{tag}_dragging"))
+            out += [lambda: None, live, lambda: shot(f"{tag}_dragging")]
     out += [lambda: ev("LEFTMOUSE", "RELEASE", st["x"] + st["dx"], st["y"]), lambda: None, lambda: None,
             lambda: (check(f"{tag}: the drag moves the value up", (value() or 0) > st["v0"],
                            f"{st['name']} {st['v0']} -> {value()}"), st.update(v1=value())),

@@ -490,6 +490,22 @@ class BLENDA4D_OT_dot_slider(bpy.types.Operator):
             getattr(self.owner, self.prop)[self.index] = v
         else:
             setattr(self.owner, self.prop, v)
+        # A value set from a script does not always tell Blender that the object changed (a geometry-node input on a
+        # modifier never does), so its shape was worked out again only at the next change from elsewhere: mark it here.
+        try:
+            self.owner.id_data.update_tag()
+        except (AttributeError, ReferenceError, TypeError):
+            pass
+
+    @staticmethod
+    def _live(context):
+        """Every area of the window draws again, so the object follows the dot as it moves (Joseph, Dec 16, 2026: a drag
+        changed the number, but the viewport and the counts in the status bar stayed as they were until the camera moved;
+        a number set from a script tells only its own region to draw, and the scene is worked out again only when
+        something draws it)."""
+        screen = context.window.screen if context.window else None
+        for a in (screen.areas if screen else ()):
+            a.tag_redraw()
 
     def _at(self, x):
         x0, _y0, x1, _y1 = self.rect
@@ -524,7 +540,7 @@ class BLENDA4D_OT_dot_slider(bpy.types.Operator):
             return {"PASS_THROUGH"}
         self.key = key
         _mouse[key] = (mx, my)
-        region.tag_redraw()
+        self._live(context)
         context.window_manager.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
@@ -541,8 +557,7 @@ class BLENDA4D_OT_dot_slider(bpy.types.Operator):
                 self._end(context)
                 return {"CANCELLED"}
             _mouse[self.key] = (event.mouse_region_x, event.mouse_region_y)
-            if context.region is not None:
-                context.region.tag_redraw()
+            self._live(context)
             return {"RUNNING_MODAL"}
         if event.type == "LEFTMOUSE" and event.value == "RELEASE":
             self._end(context)
@@ -552,6 +567,7 @@ class BLENDA4D_OT_dot_slider(bpy.types.Operator):
                 self._set(self.old)
             except (AttributeError, ReferenceError, TypeError, KeyError, IndexError, ValueError):
                 pass
+            self._live(context)
             self._end(context)
             return {"CANCELLED"}
         return {"RUNNING_MODAL"}
