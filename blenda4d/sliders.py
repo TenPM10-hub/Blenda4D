@@ -199,11 +199,25 @@ def _find(px, s_min=0.6):
     if not len(ys):
         return found
     n = xe - xs + 1
-    sc = n / 4.0
-    ok = (sc >= s_min) & (xs >= 2)
-    ys, xs, sc = ys[ok], xs[ok], sc[ok]
+    ok = (n >= 2) & (xs >= 2)
+    ys, xs, xe, n = ys[ok], xs[ok], xe[ok], n[ok]
     page = q[ys, xs - 2].astype(np.float64)
-    m = q[ys, (xs + 2 * sc).astype(np.int64)].astype(np.float64)
+    m = q[ys, (xs + xe) // 2].astype(np.float64)    # the band's middle: full strength
+    # At a UI scale like 1.33 the band's ends fall between pixels, so its first and last pixels are only partly
+    # magenta; counting them as whole pixels read the band as 6 px for 5.3 and the colour bands were then read in the
+    # wrong places (Joseph, Dec 16: the sliders turned back into the coded pictures). Count how much of each end is there.
+    # An end pixel is the band's magenta mixed with whatever is next to it (the page on the left, the first colour band
+    # on the right, which can be white or black): its share is read on the channel where the two differ most.
+    def share(edge, nb):
+        d = m - nb
+        ch = np.argmax(np.abs(d), axis=1)
+        i = np.arange(len(ch))
+        return np.clip((edge[i, ch] - nb[i, ch]) / np.where(np.abs(d[i, ch]) > 1, d[i, ch], 1.0), 0.0, 1.0)
+    f0 = share(q[ys, xs].astype(np.float64), q[ys, xs - 1].astype(np.float64))
+    f1 = share(q[ys, xe].astype(np.float64), q[ys, np.minimum(xe + 1, w - 1)].astype(np.float64))
+    sc = np.where(n > 2, n - 2 + f0 + f1, n) / 4.0
+    ok = sc >= s_min
+    ys, xs, sc, page, m = ys[ok], xs[ok], sc[ok], page[ok], m[ok]
     alpha = (m[:, 0] - page[:, 0]) / np.maximum(255.0 - page[:, 0], 1.0)
     ok = alpha >= 0.25
     k = len(COLOURS)
