@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A light's linking lists: every light gets two independent lists — the objects this light's direct illumination
 reaches, and the objects it casts a shadow from. An object can be lit but shadowless, or shadowed but not lit;
-indirect (bounced) light is never touched. The Light Linking list shows on the light's own tab, one row per
-object; a Shadow Linking button on each row toggles that object in the light's shadow list, which is what
-Object.light_linking.blocker_collection is for. Every change is written to Blender's own light-linking collections
+indirect (bounced) light is never touched. The Light Linking list shows on the light's own tab, one row per object; a Shadow Linking
+button on each row toggles that object in the light's shadow list, which is what Object.light_linking.blocker_collection is for. Every change is written to Blender's own light-linking collections
 (Object.light_linking.receiver_collection and .blocker_collection), so EEVEE and Cycles honour the lists in the
 viewport and in the final render alike.
 
 The lists live on the light (ob.b4d_shading, one channel per section); the collections are reconciled from them
 whenever the page is drawn or a control changes. Reconcile only writes what differs, so a light keeps whatever
-linking it already had until the tab is used, and undo and hand edits stay consistent. An empty list in Include
-mode switches the channel off by linking the light to its own receiver collection — a receiver no other object
-shares, so it lights (or shadows) nothing."""
+linking it already had until the tab is used, and undo and hand edits stay consistent. An empty Light Linking
+list in Include mode switches the channel off by linking the light to its own receiver collection — a receiver
+no other object shares, so it lights nothing. The Shadow Linking list has no self-link: an empty one simply
+leaves shadow linking off."""
 import bpy
 
 # (channel key, section label, the light_linking attribute it reconciles into)
@@ -19,6 +19,7 @@ CHANNELS = (("LIGHT", "Light Linking", "receiver_collection"),
             ("SHADOW", "Shadow Linking", "blocker_collection"))
 
 _SELECTED = {}        # light name -> (channel key, row index): the row Alt+R acts on
+_AM_LIGHT = [None]    # the light whose Linking page was drawn last: Alt+R acts on its selected row
 _LINK_TABS = ("LIGHT_LINKING",)   # the tabs whose list a drag fills; the shadow list is managed per row
 
 
@@ -44,6 +45,12 @@ class B4DShadingChannel(bpy.types.PropertyGroup):
     entries: bpy.props.CollectionProperty(type=B4DShadingEntry)
 
 
+_CREATE_MODE = {"LIGHT": "EXCLUDE", "SHADOW": "INCLUDE"}
+# The mode a new channel starts in. The Light Linking list excludes by default;
+# the Shadow Linking list includes, so that adding an object with the Shadow button means it casts a shadow,
+# which is what the button's tooltip says. A channel made before this mapping keeps the mode it was saved with.
+
+
 def _channel(light_ob, key, create=False):
     """A light's channel by key, created on request."""
     for ch in light_ob.b4d_shading:
@@ -53,6 +60,7 @@ def _channel(light_ob, key, create=False):
         return None
     ch = light_ob.b4d_shading.add()
     ch.key = key
+    ch.mode = _CREATE_MODE.get(key, "EXCLUDE")
     return ch
 
 
@@ -94,7 +102,8 @@ def _run_pending():
 # --- keeping the native collections in line with the tab -------------------------------------------------------------
 def _want(light_ob, ch):
     """The (object, INCLUDE/EXCLUDE) pairs this channel should hold — the entries, their children, and the
-    self-link that switches an empty Include list off."""
+    self-link that switches an empty Light Linking list off. The Shadow Linking list has no self-link, so an
+    empty one wants no collection at all."""
     if ch is None:
         return []
     inc, exc, seen = [], [], set()
@@ -111,9 +120,21 @@ def _want(light_ob, ch):
                 if child.name not in seen and child != light_ob:
                     seen.add(child.name)
                     (inc if ch.mode == "INCLUDE" else exc).append(child)
-    if ch.mode == "INCLUDE" and not inc:
-        inc = [light_ob]                               # the light links itself: it reaches nothing
+    if ch.mode == "INCLUDE" and not inc and ch.key == "LIGHT":
+        inc = [light_ob]                               # the light links itself: it reaches nothing (the shadow
+                                                       # list has no such self-link: empty means no restriction)
     return [(ob, "INCLUDE") for ob in inc] + [(ob, "EXCLUDE") for ob in exc]
+
+
+def _shared(coll, light_ob, attr):
+    """Whether another light points at this same collection. A duplicated light does — Blender copies the
+    pointer, not the collection — and one write would then change both lights' lists."""
+    for ob in bpy.data.objects:
+        if ob is light_ob or ob.type != "LIGHT":
+            continue
+        if getattr(ob.light_linking, attr, None) is coll:
+            return True
+    return False
 
 
 def _reconcile_channel(light_ob, ch, coll, attr):
@@ -122,6 +143,15 @@ def _reconcile_channel(light_ob, ch, coll, attr):
     want_map = {}
     for ob, state in want:
         want_map[ob.name] = state
+    if attr == "blocker_collection" and not want_map:
+        if coll is not None:
+            setattr(light_ob.light_linking, attr, None)   # an empty Shadow list leaves shadow linking off
+        return
+    if coll is not None and _shared(coll, light_ob, attr):
+        coll = coll.copy()                             # a duplicate shares the original's collection: take our own
+        coll.name = ("Light Linking for " if attr == "receiver_collection"
+                     else "Shadow Linking for ") + light_ob.name
+        setattr(light_ob.light_linking, attr, coll)
     if coll is None:
         if not want_map:
             return                                     # nothing wanted and nothing there: the channel stays off
@@ -188,7 +218,7 @@ def _adopt(light_ob):
 
 
 # --- the page ----------------------------------------------------------------------------------------------------------
-def _page_body(col, ob, key, label):
+def _page_body(col, ob, key, label, empty_hint="Drag objects here to add."):
     """One linking section (drawn by the Attribute Manager for a light object). A draw callback may read IDs
     but never write them, so adopting the light's state and any fix-up the collections need are queued for a
     timer the moment after the frame."""
@@ -197,7 +227,7 @@ def _page_body(col, ob, key, label):
         return
     if not len(ob.b4d_shading):
         _schedule(ob, "adopt")                         # first draw: bring the light's linking state into the tab
-    _section(col, ob, _channel(ob, key), key, label)
+    _section(col, ob, _channel(ob, key), key, label, empty_hint)
     if ob.name not in _PENDING and _needs_reconcile(ob):
         _schedule(ob)                                  # lists and collections disagree: bring them in line
 
@@ -209,11 +239,14 @@ def _in_channel(light_ob, key, ob):
 
 
 def page(col, ob):
-    """The Light Linking tab: the Light Linking list."""
+    """The Light Linking tab: the Light Linking list. The Shadow list has no section of its own — each row's
+    Shadow button adds or removes that object from it."""
+    _AM_LIGHT[0] = ob.name if ob is not None else None   # Alt+R acts on the light whose page was drawn last:
+                                                         # a row click makes the listed object active, not the light
     _page_body(col, ob, "LIGHT", "Light Linking")
 
 
-def _section(col, ob, ch, key, label):
+def _section(col, ob, ch, key, label, empty_hint="Drag objects here to add."):
     """One section: its header, the mode row, and the list."""
     from . import style
     box = col.box()
@@ -221,14 +254,14 @@ def _section(col, ob, ch, key, label):
     row = box.row(align=True)
     if ch is None:                                     # the frame before adoption: the defaults, read-only
         row.label(text="Mode")
-        row.label(text="Exclude")
+        row.label(text="Include" if _CREATE_MODE.get(key) == "INCLUDE" else "Exclude")
     else:
         row.use_property_decorate = False             # no keyframe diamond beside Mode: linking is not keyed here
         row.prop(ch, "mode", text="Mode")
     items = box.box()                                 # the drop area: a line above and below frames it as a list
     items.separator()
     if ch is None or not len(ch.entries):
-        items.label(text="Drag objects here to add.", icon="INFO")
+        items.label(text=empty_hint, icon="INFO")
         items.label(text="")                          # a list of at least three rows, even when empty
         items.label(text="")
     else:
@@ -316,7 +349,8 @@ def drop(context, objects, event):
     ob = _light_under(context)
     if ob is None:
         return False
-    key = "LIGHT"                                      # the Linking tab shows the Light Linking list
+    key = "LIGHT"                                      # the drag fills the Light Linking list; the Shadow list
+                                                      # is managed per row with its Shadow button
     added, volumes = 0, []
     for o in objects:
         why = _add(ob, key, o)
@@ -405,7 +439,11 @@ class B4D_OT_shading_toggle_row(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
-        ob = context.view_layer.objects.active
+        # a row click makes the listed object the active one, so the light is the one whose page was drawn
+        # last; the active object is only the fallback for a light that was never drawn
+        ob = bpy.data.objects.get(_AM_LIGHT[0]) if _AM_LIGHT[0] else None
+        if ob is None:
+            ob = context.view_layer.objects.active
         sel = _SELECTED.get(ob.name) if ob is not None else None
         if sel is None:
             return {"CANCELLED"}
@@ -486,4 +524,4 @@ def unregister():
         managers.OM_DROP.remove(drop)
     if over in managers.OM_OVER:
         managers.OM_OVER.remove(over)
-    _unregister_data()
+    _unregister_data()

@@ -390,6 +390,16 @@ def rows_shadow(ob):
     return out
 
 
+def rows_light_linking(ob):
+    """The Light Linking tab's own controls as rows: each list's Mode. The objects themselves are listed by
+    shading.page, which its own controls drive; this keeps lights.rows() total over every tab."""
+    out = []
+    for key, label, _attr in shading.CHANNELS:
+        ch = shading._channel(ob, key, create=True)
+        out.append(("prop", ch, "mode", label, True))
+    return out
+
+
 def rows_profile(ob):
     d = ob.data
     node = ies_node(d)
@@ -435,7 +445,8 @@ PAGES = {"OBJECT": _page(rows_general), "DETAILS": _page(rows_details), "SHADOW"
 
 
 def rows(ob, tab):
-    return {"OBJECT": rows_general, "DETAILS": rows_details, "SHADOW": rows_shadow, "PROFILE": rows_profile}[tab](ob)
+    return {"OBJECT": rows_general, "DETAILS": rows_details, "SHADOW": rows_shadow, "PROFILE": rows_profile,
+            "LIGHT_LINKING": rows_light_linking}[tab](ob)
 
 
 # --- plain Blender lights and type changes --------------------------------------------------------------------------
