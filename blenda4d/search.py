@@ -303,6 +303,16 @@ def _blocked(idname):
     return idname in _BLOCKED or idname.startswith(("wm.read_", "wm.quit"))
 
 
+def _push_undo():
+    # An operator called from Python pushes no undo step of its own -- the window
+    # manager does that for menu and hotkey calls -- so without this, Ctrl+Z after
+    # a run takes back an older unrelated change instead of the one just made.
+    try:
+        bpy.ops.ed.undo_push()
+    except Exception:
+        pass
+
+
 def _commands():
     """Every operator Blender knows: idname -> (label, description)."""
     global _ops_cache
@@ -576,6 +586,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
                 # INVOKE_DEFAULT, the way a menu runs a command: one that needs a
                 # dialog gets one instead of running blind over the session.
                 with context.temp_override(**self._viewport_override(context)):
+                    _push_undo()
                     getattr(getattr(bpy.ops, mod), op)("INVOKE_DEFAULT")
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (payload, ex))
@@ -587,6 +598,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
             mod, _, op = payload.partition(".")
             try:
                 with context.temp_override(**self._viewport_override(context)):
+                    _push_undo()
                     getattr(getattr(bpy.ops, mod), op)(location=(0.0, 0.0, 0.0))
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (payload, ex))
@@ -599,6 +611,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
             group, index = payload
             try:
                 with context.temp_override(**self._viewport_override(context)):
+                    _push_undo()
                     bpy.ops.blenda4d.create(group=group, index=index)
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (label, ex))

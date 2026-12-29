@@ -177,12 +177,17 @@ def s_check_added():
 
 
 def s_undo():
-    # The isolated rig's undo stack records nothing from programmatic operator
-    # calls (plain add/delete leave ed.undo.poll() False too), so undo cannot be
-    # asserted here; the live session is where Ctrl+Z after a box run is proven.
-    # shortcut: undo unverified in-rig, verified live before merge
+    # The fix pushes an undo step before the run (bpy.ops.ed.undo_push), so the
+    # change a row makes is undoable: Ctrl+Z takes this back instead of an older,
+    # unrelated step. Without the push the stack stays empty and poll is False.
+    w = win()
+    a = view_area()
+    region = next((r for r in a.regions if r.type == "WINDOW"), None)
+    with bpy.context.temp_override(window=w, screen=w.screen, area=a, region=region):
+        poll = bpy.ops.ed.undo.poll()
     n = len(bpy.context.scene.objects)
-    check(n == STATE["before"] + 1, "the command's effect persists for undo to take (%d)" % n)
+    check(n == STATE["before"] + 1, "the run's object persists (%d)" % n)
+    check(poll, "an undo step exists after the run, so Ctrl+Z reverts it")
     return None
 
 
