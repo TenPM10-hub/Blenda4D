@@ -596,8 +596,14 @@ class BLENDA4D_OT_search(bpy.types.Operator):
                 # INVOKE_DEFAULT, the way a menu runs a command: one that needs a
                 # dialog gets one instead of running blind over the session.
                 with context.temp_override(**self._viewport_override(context)):
-                    _push_undo()
-                    _push_after(getattr(getattr(bpy.ops, mod), op)("INVOKE_DEFAULT"))
+                    run = getattr(getattr(bpy.ops, mod), op)
+                    if payload.startswith("ed."):
+                        # ed.undo/ed.redo move the undo stack themselves; a step
+                        # pushed around one makes Undo a no-op and clears Redo.
+                        run("INVOKE_DEFAULT")
+                    else:
+                        _push_undo()
+                        _push_after(run("INVOKE_DEFAULT"))
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (payload, ex))
         elif cat == ADD:

@@ -119,6 +119,25 @@ def t_push_after():
     check(len(pushed) == 1, "_push_after pushes only after a FINISHED run")
 
 
+def t_ed_undo_skip():
+    # ed.undo/ed.redo drive the undo stack themselves, so bracketing one with an
+    # undo step turns Undo into a no-op. Undo is disabled in background mode, so
+    # stub the push and prove an ed.* run adds none while a normal run still does.
+    pushed = []
+    real = search._push_undo
+    search._push_undo = lambda: pushed.append(1)
+    try:
+        run([(search.CMD, "Undo", "ed.undo")])
+        ed_pushes = len(pushed)
+        pushed.clear()
+        run([(search.CMD, "Search probe", "blenda4d.searchprobe")])
+        normal_pushes = len(pushed)
+    finally:
+        search._push_undo = real
+    check(ed_pushes == 0, "an ed.* command runs without an undo step")
+    check(normal_pushes == 2, "a normal command still brackets the run with undo steps")
+
+
 def t_no_selection():
     BLENDA4D_OT_searchprobe.called = ""
     runner, ret = run([(search.CMD, "Search probe", "blenda4d.searchprobe")], sel=5)
@@ -139,7 +158,7 @@ def main():
     bpy.utils.register_class(BLENDA4D_OT_searchprobe)
     try:
         for t in (t_blocked, t_list, t_guard, t_invoke, t_push_after,
-                  t_no_selection, t_cycle):
+                  t_ed_undo_skip, t_no_selection, t_cycle):
             try:
                 t()
             except Exception:
