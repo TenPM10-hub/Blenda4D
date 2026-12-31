@@ -300,7 +300,7 @@ _BLOCKED = frozenset({
 
 def _blocked(idname):
     """True for a command that would replace or end the session."""
-    return idname in _BLOCKED or idname.startswith(("wm.read_", "wm.quit"))
+    return idname in _BLOCKED or idname.startswith(("wm.read_", "wm.quit", "wm.recover_"))
 
 
 def _push_undo():
@@ -310,6 +310,16 @@ def _push_undo():
     try:
         bpy.ops.ed.undo_push()
     except Exception:
+        pass
+
+
+def _push_after(ret):
+    # A step saved after a run that finished straight away gives redo a target;
+    # a modal run (RUNNING_MODAL) has not changed anything yet, so it gets none.
+    try:
+        if "FINISHED" in ret:
+            _push_undo()
+    except TypeError:
         pass
 
 
@@ -587,7 +597,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
                 # dialog gets one instead of running blind over the session.
                 with context.temp_override(**self._viewport_override(context)):
                     _push_undo()
-                    getattr(getattr(bpy.ops, mod), op)("INVOKE_DEFAULT")
+                    _push_after(getattr(getattr(bpy.ops, mod), op)("INVOKE_DEFAULT"))
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (payload, ex))
         elif cat == ADD:
@@ -599,7 +609,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
             try:
                 with context.temp_override(**self._viewport_override(context)):
                     _push_undo()
-                    getattr(getattr(bpy.ops, mod), op)(location=(0.0, 0.0, 0.0))
+                    _push_after(getattr(getattr(bpy.ops, mod), op)(location=(0.0, 0.0, 0.0)))
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (payload, ex))
         elif cat == BLD:
@@ -612,7 +622,7 @@ class BLENDA4D_OT_search(bpy.types.Operator):
             try:
                 with context.temp_override(**self._viewport_override(context)):
                     _push_undo()
-                    bpy.ops.blenda4d.create(group=group, index=index)
+                    _push_after(bpy.ops.blenda4d.create(group=group, index=index))
             except Exception as ex:
                 self.report({"INFO"}, "%s: %s" % (label, ex))
         elif cat == OBJ:

@@ -68,7 +68,7 @@ def run(results, sel=0):
 def t_blocked():
     for idn in ("wm.open_mainfile", "wm.append", "wm.lib_reload", "wm.path_open",
                 "wm.revert_mainfile", "wm.window_close", "wm.read_homefile",
-                "wm.quit_blender"):
+                "wm.quit_blender", "wm.recover_last_session", "wm.recover_auto_save"):
         check(search._blocked(idn), "blocked: " + idn)
     for idn in ("wm.save_mainfile", "wm.save_as_mainfile", "object.origin_set",
                 "view3d.view_all", "blenda4d.search", "blenda4d.searchprobe"):
@@ -79,7 +79,8 @@ def t_list():
     search._ops_cache = None
     cmds = search._commands()
     for idn in ("wm.open_mainfile", "wm.append", "wm.revert_mainfile",
-                "wm.quit_blender", "wm.window_close"):
+                "wm.quit_blender", "wm.window_close",
+                "wm.recover_last_session", "wm.recover_auto_save"):
         check(idn not in cmds, "list keeps out: " + idn)
     check("wm.save_mainfile" in cmds, "list carries: wm.save_mainfile")
     check("blenda4d.searchprobe" in cmds, "list carries registered operators")
@@ -103,6 +104,21 @@ def t_invoke():
     check(ret == {"FINISHED"}, "a clean run returns FINISHED")
 
 
+def t_push_after():
+    # Undo is disabled in background mode, so stub the push and prove the
+    # branch: only a run that finished straight away earns a second step.
+    pushed = []
+    real = search._push_undo
+    search._push_undo = lambda: pushed.append(1)
+    try:
+        search._push_after({"FINISHED"})
+        search._push_after({"RUNNING_MODAL"})
+        search._push_after(None)
+    finally:
+        search._push_undo = real
+    check(len(pushed) == 1, "_push_after pushes only after a FINISHED run")
+
+
 def t_no_selection():
     BLENDA4D_OT_searchprobe.called = ""
     runner, ret = run([(search.CMD, "Search probe", "blenda4d.searchprobe")], sel=5)
@@ -122,7 +138,8 @@ def t_cycle():
 def main():
     bpy.utils.register_class(BLENDA4D_OT_searchprobe)
     try:
-        for t in (t_blocked, t_list, t_guard, t_invoke, t_no_selection, t_cycle):
+        for t in (t_blocked, t_list, t_guard, t_invoke, t_push_after,
+                  t_no_selection, t_cycle):
             try:
                 t()
             except Exception:

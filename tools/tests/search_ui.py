@@ -176,18 +176,41 @@ def s_check_added():
     return "again"
 
 
-def s_undo():
-    # The fix pushes an undo step before the run (bpy.ops.ed.undo_push), so the
-    # change a row makes is undoable: Ctrl+Z takes this back instead of an older,
-    # unrelated step. Without the push the stack stays empty and poll is False.
+def _undo_ctx():
     w = win()
     a = view_area()
     region = next((r for r in a.regions if r.type == "WINDOW"), None)
-    with bpy.context.temp_override(window=w, screen=w.screen, area=a, region=region):
+    return bpy.context.temp_override(window=w, screen=w.screen, area=a, region=region)
+
+
+def s_undo():
+    # The run pushes an undo step before and after itself, so one Ctrl+Z takes
+    # back just this run: the cube the box added, nothing else.
+    with _undo_ctx():
         poll = bpy.ops.ed.undo.poll()
+        undo_ok = True
+        try:
+            bpy.ops.ed.undo()
+        except RuntimeError as ex:
+            undo_ok = False
+            print("UNDO RAISED:", ex)
     n = len(bpy.context.scene.objects)
-    check(n == STATE["before"] + 1, "the run's object persists (%d)" % n)
     check(poll, "an undo step exists after the run, so Ctrl+Z reverts it")
+    check(undo_ok, "undo() runs without error")
+    check(n == STATE["before"], "one undo removes only the added cube (%d)" % n)
+    return None
+
+
+def s_redo():
+    # Redo brings the added cube straight back, with no other change.
+    with _undo_ctx():
+        try:
+            bpy.ops.ed.redo()
+        except RuntimeError as ex:
+            check(False, "redo() raised: %s" % ex)
+            return None
+    check(len(bpy.context.scene.objects) == STATE["before"] + 1,
+          "redo restores the added cube (%d)" % len(bpy.context.scene.objects))
     return None
 
 
@@ -238,7 +261,7 @@ def s_finish():
 STEPS = [
     (s_ready, 0.5), (s_style, 0.25), (s_splash, 1.0), (s_open, 0.5),
     (s_shot_open, 0.5), (s_type_cube, 0.5), (s_shot_typed, 0.5),
-    (s_run_add, 0.5), (s_check_added, 0.5), (s_undo, 0.5),
+    (s_run_add, 0.5), (s_check_added, 0.5), (s_undo, 0.5), (s_redo, 0.5),
     (s_probe, 0.5), (s_check_probe, 0.5), (s_close, 0.5), (s_finish, 0.25),
 ]
 IDX = 0
